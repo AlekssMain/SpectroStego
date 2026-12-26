@@ -189,6 +189,9 @@ impl Engine {
         let mut carve_regions: Vec<CarveRegion> = Vec::new();
         if project.filters.spectral_carve {
             for layer in project.layers.iter().take(5) {
+                if layer.muted || matches!(layer.kind, PayloadKind::None) {
+                    continue;
+                }
                 let s = layer.start_sec.clamp(0.0, clip_duration);
                 let e = (layer.start_sec + layer.duration_sec).clamp(s + 0.02, clip_duration);
                 let min_hz = layer.min_hz.clamp(20.0, carrier.buffer.sample_rate as f32 * 0.5 - 500.0);
@@ -678,15 +681,12 @@ impl Engine {
         let clip_duration = (trim_end - trim_start).max(0.05);
         self.ensure_filtered(project)?;
         if options.bypass_payload {
-            let mut clean_project = project.clone();
-            for layer in &mut clean_project.layers {
-                layer.muted = true;
-            }
-            let empty_build = LayerBuild::default();
-            self.ensure_mix(&clean_project, &empty_build)?;
-            let snapshot = self.last_mix.as_ref().unwrap();
-            let samples = snapshot.mix.clone();
-            let sr = snapshot.sample_rate;
+            let filtered = self.filtered.as_ref().ok_or_else(|| anyhow!("Подложка не подготовлена"))?;
+            let sr = filtered.processed.sample_rate;
+            let carrier_gain = 10.0_f32.powf(project.carrier_gain_db.clamp(-24.0, 12.0) / 20.0);
+            let mut samples: Vec<f32> = filtered.processed.samples.iter().map(|v| *v * carrier_gain).collect();
+            audio::apply_fades(&mut samples, sr, project.filters.fade_in_sec, project.filters.fade_out_sec);
+            audio::soft_limit(&mut samples);
             let path = std::path::PathBuf::from(output_path);
             return export::export_final(&path, &samples, sr, source_path.as_deref(), options);
         }
@@ -754,6 +754,7 @@ pub fn bump_generation(state: &AppState) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use base64::Engine as _;
     use crate::export::inspect_tags;
     use std::path::PathBuf;
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -827,6 +828,33 @@ mod tests {
         assert_eq!(&binary[..4], b"SSG1");
         let json_len = u32::from_le_bytes(binary[4..8].try_into().unwrap()) as usize;
         serde_json::from_slice(&binary[16..16 + json_len]).unwrap()
+    }
+
+    fn wav_export(bypass_payload: bool) -> ExportOptions {
+        ExportOptions {
+            format: "wav".into(),
+            bit_depth: 16,
+            sample_rate: 44100,
+            strip_metadata: true,
+            tags: vec![],
+            bypass_payload,
+        }
+    }
+
+    fn brush_mask_region(x0: usize, x1: usize, y0: usize, y1: usize) -> String {
+        let mut mask = vec![0u8; payload::BRUSH_WIDTH * payload::BRUSH_HEIGHT];
+        for y in y0..y1 {
+            for x in x0..x1 {
+                mask[y * payload::BRUSH_WIDTH + x] = 255;
+            }
+        }
+        base64::engine::general_purpose::STANDARD.encode(mask)
+    }
+
+    fn assert_samples_close(actual: &[f32], expected: &[f32]) {
+        assert_eq!(actual.len(), expected.len());
+        let max = actual.iter().zip(expected).map(|(a, b)| (a - b).abs()).fold(0.0_f32, f32::max);
+        assert!(max < 1e-4, "max sample diff {max}");
     }
 
     #[test]
@@ -1003,5 +1031,190 @@ mod tests {
         let wav = engine.playback("mix", true, "mp3_128").unwrap();
         assert_eq!(&wav[..4], b"RIFF");
         assert_eq!(&wav[8..12], b"WAVE");
+    }
+
+    #[test]
+    fn muted_and_none_layers_export_clean_carrier() {
+        let mut engine = demo_engine();
+        let dir = temp_dir("clean_export");
+
+        let mut muted_project = demo_project();
+        muted_project.layers[0].muted = true;
+        let binary = engine.render(&request(muted_project.clone(), false), &|| false, 21).unwrap();
+        let meta = decode_header(&binary);
+        assert!(meta.readability.is_none());
+        assert!(meta.layer_rasters.is_empty());
+        assert!(meta.warnings.is_empty(), "warnings={:?}", meta.warnings);
+        let muted_mix = engine.playback("mix", false, "mp3_128").unwrap();
+        let muted_bypass = engine.playback("bypass", false, "mp3_128").unwrap();
+        assert_eq!(muted_mix, muted_bypass, "muted layer must not change the mix");
+        let muted_path = dir.join("muted.wav");
+        engine.export(&muted_project, &wav_export(false), muted_path.to_str().unwrap(), &|| false).unwrap();
+        let muted_file = audio::decode_audio(muted_path.to_str().unwrap()).unwrap();
+        let expected = audio::decode_audio_bytes(muted_bypass, "wav").unwrap();
+        assert_samples_close(&muted_file.samples, &expected.samples);
+
+        let mut none_project = demo_project();
+        none_project.layers[0].kind = PayloadKind::None;
+        let binary = engine.render(&request(none_project.clone(), false), &|| false, 22).unwrap();
+        let meta = decode_header(&binary);
+        assert!(meta.readability.is_none());
+        assert!(meta.layer_rasters.is_empty());
+        assert_eq!(
+            engine.playback("mix", false, "mp3_128").unwrap(),
+            engine.playback("bypass", false, "mp3_128").unwrap(),
+            "none layer must not change the mix"
+        );
+        let none_path = dir.join("none.wav");
+        engine.export(&none_project, &wav_export(false), none_path.to_str().unwrap(), &|| false).unwrap();
+        let none_file = audio::decode_audio(none_path.to_str().unwrap()).unwrap();
+        assert_samples_close(&none_file.samples, &expected.samples);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn bypass_export_does_not_replace_cached_mix() {
+        let mut engine = demo_engine();
+        let project = demo_project();
+        engine.render(&request(project.clone(), false), &|| false, 23).unwrap();
+        let mix_before = engine.playback("mix", false, "mp3_128").unwrap();
+        let bypass_before = engine.playback("bypass", false, "mp3_128").unwrap();
+        assert_ne!(mix_before, bypass_before, "active payload must be present in the mix");
+
+        let dir = temp_dir("bypass_export");
+        let path = dir.join("bypass.wav");
+        engine.export(&project, &wav_export(true), path.to_str().unwrap(), &|| false).unwrap();
+        let mix_after = engine.playback("mix", false, "mp3_128").unwrap();
+        assert_eq!(mix_before, mix_after, "clean export must not replace the cached mix");
+        let exported = audio::decode_audio(path.to_str().unwrap()).unwrap();
+        let expected = audio::decode_audio_bytes(bypass_before, "wav").unwrap();
+        assert_samples_close(&exported.samples, &expected.samples);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn carrier_gain_changes_bypass_and_snr_without_resynth() {
+        let mut engine = demo_engine();
+        let project = demo_project();
+        let first = decode_header(&engine.render(&request(project.clone(), false), &|| false, 24).unwrap());
+        assert!(first.synth_ms > 0.0, "первый синтез должен быть учтён");
+        let base_bypass = audio::decode_audio_bytes(engine.playback("bypass", false, "mp3_128").unwrap(), "wav").unwrap();
+        let base_rms = dsp::rms_dbfs(&base_bypass.samples);
+        let base_snr = first.layer_readings[0].snr_db;
+
+        let mut quiet = project;
+        quiet.carrier_gain_db = -12.0;
+        let second = decode_header(&engine.render(&request(quiet, false), &|| false, 25).unwrap());
+        assert_eq!(second.synth_ms, 0.0, "смена Carrier Gain не должна запускать синтез слоёв");
+        assert!(second.audio_revision > first.audio_revision);
+        let quiet_bypass = audio::decode_audio_bytes(engine.playback("bypass", false, "mp3_128").unwrap(), "wav").unwrap();
+        let quiet_rms = dsp::rms_dbfs(&quiet_bypass.samples);
+        let drop = base_rms - quiet_rms;
+        assert!((drop - 12.0).abs() < 0.8, "Carrier Gain drop={drop}");
+        let snr_delta = second.layer_readings[0].snr_db - base_snr;
+        assert!((snr_delta - 12.0).abs() < 1.0, "SNR delta={snr_delta}");
+    }
+
+    #[test]
+    fn brush_mask_is_synthesized_and_change_invalidates_cache() {
+        let mut engine = demo_engine();
+        let mut project = demo_project();
+        project.layers[0].kind = PayloadKind::Brush;
+        project.layers[0].brush_mask = brush_mask_region(120, 520, 30, 150);
+        let first = decode_header(&engine.render(&request(project.clone(), false), &|| false, 26).unwrap());
+        assert!(first.synth_ms > 0.0);
+        assert!(first.layer_rasters.iter().any(|r| r.layer_id == 1 && r.width == 640 && r.height == 180));
+        assert!(first.readability.is_some(), "непустая маска должна давать оценку читаемости");
+        assert!(first.warnings.is_empty(), "warnings={:?}", first.warnings);
+
+        let cached = decode_header(&engine.render(&request(project.clone(), false), &|| false, 27).unwrap());
+        assert_eq!(cached.synth_ms, 0.0, "повторный рендер должен использовать кэш");
+
+        project.layers[0].brush_mask = brush_mask_region(40, 300, 100, 170);
+        let changed = decode_header(&engine.render(&request(project.clone(), false), &|| false, 28).unwrap());
+        assert!(changed.synth_ms > 0.0, "новая маска должна пересобирать слой");
+
+        project.layers[0].brush_mask.clear();
+        let empty = decode_header(&engine.render(&request(project, false), &|| false, 29).unwrap());
+        assert!(empty.readability.is_none());
+        assert!(empty.warnings.iter().all(|w| !w.contains("Маска")));
+    }
+
+    #[test]
+    fn codec_presets_switch_mp3_bitrate_and_cutoff() {
+        let mut engine = demo_engine();
+        let project = demo_project();
+
+        let mut req128 = request(project.clone(), true);
+        req128.codec_preset = "mp3_128".into();
+        let meta128 = decode_header(&engine.render(&req128, &|| false, 30).unwrap());
+        let codec128 = meta128.codec.expect("mp3 128 meta");
+        assert_eq!(codec128.bitrate_kbps, 128);
+
+        let mut req64 = request(project, true);
+        req64.codec_preset = "mp3_64".into();
+        let meta64 = decode_header(&engine.render(&req64, &|| false, 31).unwrap());
+        let codec64 = meta64.codec.expect("mp3 64 meta");
+        assert_eq!(meta64.active_preview, "codec");
+        assert_eq!(codec64.bitrate_kbps, 64);
+        assert!(codec64.codec.contains("64 kbps"), "codec={}", codec64.codec);
+        assert!(codec64.encoded_kb < codec128.encoded_kb, "64 kbps must be smaller");
+        let wav64 = engine.playback("mix", true, "mp3_64").unwrap();
+        assert_eq!(&wav64[..4], b"RIFF");
+
+        let dir = temp_dir("cutoff");
+        let source = dir.join("tones.wav");
+        let sr = 44100u32;
+        let frames = sr as usize * 6;
+        let mut tone_samples = vec![0.0_f32; frames * 2];
+        for i in 0..frames {
+            let t = i as f32 / sr as f32;
+            let v = 0.25 * (std::f32::consts::TAU * 14250.0 * t).sin()
+                + 0.25 * (std::f32::consts::TAU * 18250.0 * t).sin();
+            tone_samples[i * 2] = v;
+            tone_samples[i * 2 + 1] = v;
+        }
+        std::fs::write(&source, audio::wav_bytes_16(&tone_samples, sr).unwrap()).unwrap();
+        let mut tone_engine = Engine::new();
+        tone_engine.load_file(source.to_str().unwrap()).unwrap();
+        let mut clean = demo_project();
+        clean.layers[0].kind = PayloadKind::None;
+        tone_engine.render(&request(clean.clone(), false), &|| false, 32).unwrap();
+        let base = audio::decode_audio_bytes(
+            tone_engine.playback("mix", false, "mp3_128").unwrap(),
+            "wav",
+        )
+        .unwrap();
+        let base_low = dsp::band_power(&base.samples, base.sample_rate, 0.5, 5.0, 13500.0, 15000.0);
+        let base_high = dsp::band_power(&base.samples, base.sample_rate, 0.5, 5.0, 17500.0, 19000.0);
+        assert!(base_low > 0.0 && base_high > 0.0);
+
+        let mut req16 = request(clean.clone(), true);
+        req16.codec_preset = "cutoff_16k".into();
+        let meta16 = decode_header(&tone_engine.render(&req16, &|| false, 33).unwrap());
+        let codec16 = meta16.codec.expect("cutoff 16k meta");
+        assert_eq!(meta16.active_preview, "codec");
+        assert_eq!(codec16.bitrate_kbps, 0);
+        assert!(codec16.codec.contains("16000"), "codec={}", codec16.codec);
+        let wav16 = tone_engine.playback("mix", true, "cutoff_16k").unwrap();
+        let decoded16 = audio::decode_audio_bytes(wav16, "wav").unwrap();
+        let low16 = dsp::band_power(&decoded16.samples, decoded16.sample_rate, 0.5, 5.0, 13500.0, 15000.0);
+        let high16 = dsp::band_power(&decoded16.samples, decoded16.sample_rate, 0.5, 5.0, 17500.0, 19000.0);
+        assert!(low16 > base_low * 0.9, "срез 16 кГц не должен гасить 14.25 кГц: low16={low16}, base={base_low}");
+        assert!(high16 < base_high * 0.01, "срез 16 кГц должен гасить 18.25 кГц: high16={high16}, base={base_high}");
+
+        let mut req14 = request(clean, true);
+        req14.codec_preset = "cutoff_14k".into();
+        let meta14 = decode_header(&tone_engine.render(&req14, &|| false, 34).unwrap());
+        let codec14 = meta14.codec.expect("cutoff 14k meta");
+        assert_eq!(codec14.bitrate_kbps, 0);
+        assert!(codec14.codec.contains("14000"), "codec={}", codec14.codec);
+        let wav14 = tone_engine.playback("mix", true, "cutoff_14k").unwrap();
+        let decoded14 = audio::decode_audio_bytes(wav14, "wav").unwrap();
+        let low14 = dsp::band_power(&decoded14.samples, decoded14.sample_rate, 0.5, 5.0, 13500.0, 15000.0);
+        let high14 = dsp::band_power(&decoded14.samples, decoded14.sample_rate, 0.5, 5.0, 17500.0, 19000.0);
+        assert!(low14 < base_low * 0.02, "срез 14 кГц должен гасить 14.25 кГц: low14={low14}, base={base_low}");
+        assert!(high14 < base_high * 0.01, "срез 14 кГц должен гасить 18.25 кГц: high14={high14}, base={base_high}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

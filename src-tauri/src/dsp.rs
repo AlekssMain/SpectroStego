@@ -748,4 +748,26 @@ mod tests {
         let off_tone = img[far_row * w + 8];
         assert!(off_tone < 40, "соседняя полоса не должна быть яркой, q={off_tone}");
     }
+
+    #[test]
+    fn high_cut_removes_upper_band_and_preserves_lower_band() {
+        let sr = 44100u32;
+        let frames = sr as usize;
+        let mut samples = vec![0.0_f32; frames * 2];
+        for i in 0..frames {
+            let t = i as f32 / sr as f32;
+            let v = 0.25 * (std::f32::consts::TAU * 14250.0 * t).sin()
+                + 0.25 * (std::f32::consts::TAU * 18250.0 * t).sin();
+            samples[i * 2] = v;
+            samples[i * 2 + 1] = v;
+        }
+        let input = AudioBuffer { sample_rate: sr, samples, original_channels: 2 };
+        let output = high_cut(&input, 16000.0);
+        let low_in = band_power(&input.samples, sr, 0.1, 0.8, 13500.0, 15000.0);
+        let low_out = band_power(&output.samples, sr, 0.1, 0.8, 13500.0, 15000.0);
+        let high_in = band_power(&input.samples, sr, 0.1, 0.8, 17500.0, 19000.0);
+        let high_out = band_power(&output.samples, sr, 0.1, 0.8, 17500.0, 19000.0);
+        assert!(low_out > low_in * 0.95, "low_in={low_in}, low_out={low_out}");
+        assert!(high_out < high_in * 0.01, "high_in={high_in}, high_out={high_out}");
+    }
 }
