@@ -22,10 +22,10 @@ jobs:
           - platform: ubuntu-22.04
             args: ""
             plainBinary: false
-          - platform: macos-latest
+          - platform: macos-15-intel
             args: "--target aarch64-apple-darwin"
             plainBinary: false
-          - platform: macos-latest
+          - platform: macos-15-intel
             args: "--target x86_64-apple-darwin"
             plainBinary: false
     runs-on: ${{ matrix.platform }}
@@ -39,7 +39,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+          targets: ${{ matrix.platform == 'macos-15-intel' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
 
       - uses: Swatinem/rust-cache@v2
         with:
