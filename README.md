@@ -50,7 +50,7 @@ npm run tauri dev
 npm run release:build
 ```
 
-The application binary is written to `src-tauri/target/release/spectrostego.exe`. The release script type-checks and builds the frontend, derives `--remap-path-prefix` flags for the project, Cargo home, Rustup home, user home and temporary directory, and exports them through Cargo's encoded RUSTFLAGS variable before invoking `cargo build --release`. This keeps machine-specific build paths out of the binary without storing local paths in the repository. Release builds use LTO, one codegen unit, stripped symbols and `panic = "abort"`. For development, `npm run tauri dev` and `npm run build` are sufficient.
+The application binary is written to `src-tauri/target/release/spectrostego.exe`. The release script type-checks and builds the frontend, derives `--remap-path-prefix` flags for the project, Cargo home, Rustup home, user home and temporary directory, and exports them through Cargo's encoded RUSTFLAGS variable before invoking `cargo build --release --features custom-protocol`. The `custom-protocol` feature embeds the frontend so the executable runs without a development server. This keeps machine-specific build paths out of the binary without storing local paths in the repository. Release builds use LTO, one codegen unit, stripped symbols and `panic = "abort"`. For development, `npm run tauri dev` and `npm run build` are sufficient.
 
 ## Checks
 
