@@ -1,3 +1,5 @@
+**English** | [Русский](README.ru.md) | [Deutsch](README.de.md) | [Español](README.es.md)
+
 # SpectroStego
 
 SpectroStego is a local desktop application for spectral steganography. It writes text, images, QR codes, Morse code and brush drawings into selected frequency bands of an audio track and exports the result as FLAC or WAV. Audio, images and metadata are processed on the local machine; the core workflow does not use a network connection.
