@@ -1,72 +1,63 @@
-# SpectroStego: направление интерфейса
+# SpectroStego design notes
 
-## Design Read
+## Direction
 
-Читаю задачу как рабочий инструмент звукорежиссёра и автора ARG: тёмная студия, где главный объект внимания и единственный крупный визуальный элемент это живая спектрограмма. Стиль Clean Studio Dark, ENERGY 1 / RHYTHM 2 / MOTION 1.
+SpectroStego is a working tool for audio and ARG production. The interface is a dark studio built around one dominant object: the live spectrogram. Chrome is quiet and dense; the chart carries the color and the motion. Interactions are functional only: playback cursor, hover states, short modal transitions and toasts. Transitions are disabled under `prefers-reduced-motion`.
 
-- **ENERGY 1:** интерфейс спокойный. Он не разговаривает с пользователем лозунгами, а показывает инструмент и результат.
-- **RHYTHM 2:** плотный инспектор справа уравновешен большим полем графика и свободным пустым экраном. Внутри инспектора секции различаются по плотности: размещение всегда видно, содержимое и синтез раскрыты, фильтры и метаданные собраны.
-- **MOTION 1:** движение только функциональное: курсор воспроизведения, hover-состояния, короткое появление модальных окон и уведомлений. Бесконечных декоративных пульсаций нет. При `prefers-reduced-motion` переходы отключаются.
+## Palette
 
-## Палитра
-
-| Роль | Цвет | Причина |
+| Role | Color | Purpose |
 | --- | --- | --- |
-| Глубокий фон | `#0B0D10` | Матовая нейтральная база, на которой светящаяся спектрограмма читается как главный объект. |
-| Панели | `#101319`, `#12161D` | Отделяют органы управления от поля графика без тени и стекла. |
-| Текст | `#F2EFE8` | Тёплый белый, меньше утомляет при долгой работе и не спорит с палитрой Magma. |
-| Вторичный текст | `#929DAC` | Достаточный контраст для подсказок и подписей осей на тёмном фоне. |
-| Акцент | `#F59E0B` | Янтарный цвет выбран по ТЗ. Им отмечены главное действие экспорта, транспорт, активный слой и его рамка. |
+| Background | `#0B0D10` | Matte neutral base that lets the spectrogram remain the brightest surface. |
+| Panels | `#101319`, `#12161D` | Separate controls from the chart without shadows or glass. |
+| Primary text | `#F2EFE8` | Warm white for long working sessions; does not compete with the Magma palette. |
+| Secondary text | `#929DAC` | Hints, axis labels and metadata with enough contrast on dark surfaces. |
+| Accent | `#F59E0B` | Amber marks export, transport, active layers and active selections. |
 
-Семантические цвета (зелёный, жёлтый, красный) используются только для статуса читаемости. Бирюзовый и приглушённый синий появляются только в служебной полосе частотных зон. Палитры спектрограммы это данные визуализации, а не оформление интерфейса.
+Semantic green, yellow and red are reserved for readability status. Teal and muted blue appear only in the frequency-zone service strip. Spectrogram palettes are data visualization, not interface decoration.
 
-## Типографика
+## Typography
 
-- **JetBrains Mono** выбран пользователем как основной шрифт приложения. Он встроен локально в четырёх начертаниях 400/500/600/700 с кириллицей и латиницей, поэтому интерфейс не зависит от установленных шрифтов и работает офлайн.
-- Единая моноширинная семья превращает интерфейс в измерительный прибор: подписи, герцы, децибелы и таймкоды выровнены по одной сетке, а `font-variant-numeric: tabular-nums` не даёт цифрам прыгать при движении ползунков.
-- Иерархия строится не сменой семейства, а насыщенностью, размером и цветом. После перехода на более широкий моноширинный шрифт базовые размеры уменьшены на 0.5–1 px, заголовок пустого экрана стал компактнее (до 37 px), а длинные подсказки переносятся без переполнения.
-- Крупные моноширинные заголовки используются осознанно: как характер инструмента, а не как универсальная «терминальная» декорация. Заголовки модальных окон и секций набраны тем же шрифтом меньшего кегля и веса 600.
+- JetBrains Mono is bundled in weights 400, 500, 600 and 700. Cyrillic, Latin, umlauts, Spanish accents and inverted punctuation come from the local font files; no network font request is made.
+- One monospaced family makes the interface read like a measuring instrument: labels, hertz, decibels and timecodes align to one grid. Tabular numerals keep values from jumping as sliders move.
+- Hierarchy uses weight, size and color rather than additional families. Modal and section headings use the same family at smaller sizes and weight 600. Long German and Russian labels wrap inside the inspector instead of clipping.
 
-## Композиция и поверхности
+## Layout
 
-- Один фокус на экран: спектрограмма. Верхняя панель, инспектор и статусная строка подчинены ей по размеру и контрасту.
-- Пустой экран строится вокруг одного действия: загрузить аудио или создать дрон. Мотив из вертикальных спектральных штрихов повторяется в знаке приложения и в состоянии восстановления сессии.
-- Карточек-сетки и вложенных рамок нет. Секции инспектора разделяются линиями `1px`; поля ввода утоплены в фон, а не приподняты.
-- Радиусы разные по смыслу: поля и кнопки 4–6 px, модальные окна 10 px, круглые только транспортная кнопка Play и переключатели. Всё пилюлями не делается.
-- Тени применяются только к модальным окнам, уведомлениям и всплывающей подсказке координат: это единственные слои, которые действительно находятся над рабочей областью. Свечение не используется.
-- Градиент есть только у ползунка (заполнение до текущего значения) и у палитр спектрограммы. В обоих случаях он кодирует величину.
-- При зуме под графиком и справа появляются тонкие скроллбары: тёмная дорожка, серый ползунок, янтарная подсветка при наведении и перетаскивании. Они занимают поля осей, не перекрывая данные, и показываются только при активном зуме.
+- One focus per screen: the spectrogram. The top bar, inspector and status strip stay subordinate in size and contrast.
+- The empty state centers on two actions: load audio or create a drone. The vertical spectral-bar motif repeats in the brand mark and the restoring-session state.
+- No card grid or nested boxes. Inspector sections are divided by 1 px lines; inputs sit into the surface rather than floating above it.
+- Radii carry meaning: controls 4–6 px, modals 10 px, circles only for the Play button and switches.
+- Shadows appear only on modals, toasts and the coordinate readout.
+- Gradients encode value in slider fills and spectrogram palettes only.
+- Horizontal and vertical scrollbars appear inside the axis margins only when the corresponding zoom is active. They do not cover data.
 
-## Иконки и копирайт
+## Controls and interaction
 
-- Иконки нарисованы вручную в едином штрихе 1.7 px: транспорт, слои, инструменты. Каждая обозначает конкретное действие или тип контента. Декоративных искр, молний и эмодзи нет.
-- Заголовки и подсказки говорят о результате: «Оптимально: -22…-15 дБ», «Исходник защищён от перезаписи», «В шрифте нет глифов». Общие маркетинговые формулы не используются.
-- Длинное тире в текстах интерфейса не используется.
+- **Brush:** the tool draws on the same spectrogram, inside the active layer frame. The mask is 640×180. The active layer shows the mask as a translucent amber overlay; inactive layers use muted blue-gray. Tool contours show the brush diameter in screen pixels; the eraser contour is dashed.
+- **Brush shapes:** freehand, rectangle and ellipse are a compact segmented control. The thickness slider sets brush size and the stroke intensity slider sets mask brightness. Shift produces a straight line, square or circle. A separate clear action removes the whole mask.
+- **Navigation:** the wheel zooms time; Ctrl/Alt + wheel zooms frequency. Zoom introduces thin scrollbars with amber hover and drag states. Space or Alt with a drag pans. All navigation controls use the same dark tracks and amber selection language.
+- **PNG snapshot:** a camera button sits next to Help and Export. The saved image is the chart only: WebGL spectrogram, grid, frequency and time axes and optional split divider. Layer frames, handles, cursor and other UI overlays are excluded. It is rendered at twice the canvas resolution.
+- **Language switch:** RU | EN | DE | ES is a compact segmented control in the top bar next to Help. The active language uses the same amber background as other segmented controls. Switching updates the interface, os-level dialog titles, toasts and an open help window without a restart.
+- **Toasts and modals:** toasts report the result or the failing operation, not a generic alert. Error details are translated before they appear; technical OS error text is preserved inside the localized context. Modals keep focus, close on Escape when idle and restore focus to the trigger.
 
-## Кисть, навигация и справка
+## Help window
 
-- Режим «Кисть» работает на той же спектрограмме, без отдельного холста. Рамка слоя задаёт границы маски 640×180. Активный слой показывает мазок янтарной полупрозрачной заливкой, неактивный слой приглушённым серо-голубым цветом.
-- Контур инструмента показывает диаметр в экранных пикселях. У ластика контур пунктирный, чтобы инструмент различался без дополнительной легенды. Мазок остаётся в маске, поэтому зум и панорама масштабируют готовый рисунок вместе с холстом.
-- Кнопка «Справка» открывает отдельное нативное окно 680×560 с возможностью ресайза. Внутри та же тёмная палитра и локальный JetBrains Mono: слева меню из семи разделов, справа прокручиваемый текст. При сужении до минимальных 560 пикселей меню остаётся слева и становится компактнее; на ширине до 520 пикселей оно превращается в строку вкладок.
-- Режимы Linear и Log, шторка «До / После» и инспектор не меняют визуальный язык. Новые элементы используют существующие поверхности, линии и янтарный акцент.
+- The help window is a separate native window at 680×560, resizable down to 560×420. It uses the same surfaces, line color and local JetBrains Mono as the main window.
+- A left navigation lists seven sections. The right side is a scrollable article with paragraphs, numbered steps, bullet lists, notes and a shortcut table. The table's key column is highlighted with the amber family color and monospaced type.
+- Help content comes from the same four language dictionaries as the interface. Titles, section navigation and the window title change immediately with the selected language.
 
-## Знак и иконка приложения
+## Iconography and copy
 
-Отдельный логотип не заказывался и не выдаётся за готовый бренд-ассет. В шапке используется текстовая wordmark SpectroStego и процедурный мотив из вертикальных спектральных штрихов, который повторяется в пустом состоянии и состоянии восстановления сессии. Иконка приложения сгенерирована из простого геометрического SVG `public/icon.svg` как технический placeholder, необходимый для сборки Tauri. Перед публикацией её можно заменить на утверждённый фирменный знак.
+- Icons are drawn in one 1.7 px stroke: transport, layers, content types, brush, camera, help and trash. Each icon names one action or content type. There are no decorative sparks, lightning bolts or emoji.
+- Labels and hints describe the result, for example `Optimal: -22…-15 dB` or `Source is protected from overwrite`. Marketing slogans are avoided.
+- UI copy uses regular dashes where possible.
 
-## Доступность и адаптивность
+## Accessibility and adaptation
 
-- Все действия доступны с клавиатуры. Управляющие элементы нативные: кнопки, `select`, `input[type=range]`, `textarea`, переключатели с `role="switch"`.
-- Видимое фокусирование: янтарная обводка `2px` с отступом. Для ползунка фокусное кольцо на бегунке.
-- Модальные окна удерживают фокус, закрываются по Escape и возвращают фокус на кнопку-источник.
-- На узких экранах инспектор переезжает под график, верхняя панель переносится, транспорт прокручивается внутри своей строки. Горизонтальной прокрутки страницы нет. На ширине до 760 px цели нажатия увеличиваются до 44 px.
-- Подписи статуса всегда содержат текст рядом с цветной точкой. Цвет не единственный носитель смысла.
-
-## Что проверено визуально
-
-- Пустое состояние 1280×800 и загруженный экран 390×780: верхняя панель переносится, инспектор уходит под график, горизонтального переполнения нет.
-- Реальное окно Tauri: основная спектрограмма, кисть с мазками и выбранным инструментом, зум времени и частот с двумя скроллбарами, Codec Preview с пресетами, Split View, Log-компенсация и кириллица.
-- Отдельное окно справки 680×560 в нативном окне и 560×560 в браузерном моке: меню слева, прокручиваемый текст справа, таблица горячих клавиш.
-- Модальные окна генератора дрона, расширенных настроек и экспорта, уведомления о чистом экспорте и блок метаданных.
-
-Чистые скриншоты реального Tauri-приложения лежат в `shots/final/`.
+- All actions are keyboard reachable. Controls are native buttons, selects, range inputs, textareas and `role="switch"` toggles.
+- Focus rings are a visible amber 2 px outline. Status chips pair color with text.
+- The top bar hides history controls on narrower windows, compacts the snapshot button to its camera icon and wraps the transport on small widths. The inspector moves below the chart on narrow viewports; at 760 px and below, touch targets grow to 44 px.
+- The language selector remains available at every breakpoint and uses native buttons with `aria-pressed`.
+- Dialog titles, file-dialog captions, filter names and help headings are localized. The in-app document title follows the chosen language.
+- The interface layout avoids horizontal page overflow and preserves scrollable inspector sections at 1280 px and above.

@@ -1,0 +1,49 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  windows-release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "./src-tauri -> target"
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Run core tests
+        run: npm run test:core
+
+      - name: Build release executable
+        run: npm run release:build
+
+      - name: Upload executable artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SpectroStego-${{ github.ref_name }}-windows-x64
+          path: src-tauri/target/release/spectrostego.exe
+
+      - name: Publish draft release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: SpectroStego ${{ github.ref_name }}
+          body: Built from the tagged source with the bundled frontend and a path-remapped release profile.
+          draft: true
+          files: src-tauri/target/release/spectrostego.exe

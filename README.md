@@ -1,193 +1,120 @@
 # SpectroStego
 
-Локальная нативная студия спектральной стеганографии: встраивает текст, монохромные изображения, QR-коды, азбуку Морзе и свободный рисунок кистью в заданный частотный диапазон аудио. Интерфейс на React, TypeScript и Tailwind CSS, DSP-ядро и работа с файлами на Rust, оболочка Tauri v2. Весь интерфейс набран встроенным **JetBrains Mono** (400/500/600/700, кириллица и латиница); шрифт лежит в сборке и не загружается из сети.
+SpectroStego is a local desktop studio for spectral steganography. It embeds readable text, monochrome images, QR codes, Morse code and freehand brush drawings into selected frequency bands of an audio track, then exports the result as FLAC or WAV.
 
-![SpectroStego в нативном окне Tauri: рисунок кистью на спектрограмме](shots/final/brush-drawing.png)
+The frontend is React, TypeScript and Tailwind CSS. Audio decoding, synthesis, masking and export are implemented in Rust, with a Tauri v2 desktop shell. The interface uses a bundled JetBrains Mono family and the application makes no network requests for its core workflow.
 
-## Версия 1.1
+![SpectroStego main window with a rendered layer](shots/final/studio-main.png)
 
-- **Кисть и ластик.** Свободное рисование прямо по рамке слоя: размер 2-72 px, жёсткость краёв, интенсивность мазка, прямая линия по Shift. Маска 640×180 хранится в проекте и синтезируется тем же ISTFT-пайплайном. Undo/Redo работает по мазкам.
-- **Навигация при зуме.** Горизонтальный и вертикальный скроллбары, стрелки ←/→ и ↑/↓, ускорение по Shift, панорама Space + ЛКМ, средней или правой кнопкой, Alt + ЛКМ. Зум частот по Ctrl или Alt + колесо.
-- **Выключение слоя.** Повторный клик по активному режиму переводит слой в «Режим не выбран». Mute и None исключают слой из микса, экспорта и холста. Если активных слоёв нет, экспортируется обработанная подложка.
-- **Окно справки.** Кнопка «Справка» или F1 открывает отдельное нативное окно 680×560 с семью разделами, левым меню и прокручиваемым текстом.
-- **Управление звуком.** Carrier Gain от -24 до +12 дБ для подложки, Flip H (реверс во времени) и Flip V (инверсия частот) для слоя.
-- **Codec Preview.** Четыре сценария: MP3 128 kbps и MP3 64 kbps через встроенный LAME, плюс симуляция среза выше 16 и 14 кГц.
+## Features
 
-## Что умеет приложение
+- **Audio carriers:** FLAC, WAV, MP3, M4A and OGG import through the built-in Symphonia decoder; drag and drop and native dialogs; automatic mono-to-stereo duplication.
+- **Carrier controls:** trim, fade in and fade out, low-pass filter with 12/24/36/48 dB per octave slopes, Spectral Carve, carrier gain, soft limiting and a sub-bass drone generator.
+- **Layer content:** multiline text, PNG/JPG/WEBP images, QR codes with error correction level M, Morse code and a 640×180 brush mask.
+- **Brush:** brush and eraser, freehand strokes, rectangles and ellipses. Hold Shift for a straight line, square or circle. Size, edge hardness and stroke intensity are adjustable; each stroke is one undo step.
+- **Layers:** up to five layers; per-layer frequency and time placement; Mute, Solo/Bypass for preview, Flip H and Flip V; automatic proportions; empty layers are skipped.
+- **Spectrogram:** WebGL2 rendering, five palettes, linear and logarithmic frequency scales, selectable FFT size and window, a draggable before/after divider and a readability indicator with SNR and payload RMS.
+- **Navigation:** time zoom with the wheel, frequency zoom with Ctrl/Alt/⌘ + wheel, scrollbars, keyboard scrolling, Space-drag panning and a Fit reset.
+- **Codec Preview:** real in-memory MP3 128/64 kbps round trips through LAME, plus 16 kHz and 14 kHz upper-band cutoff simulations.
+- **Export:** FLAC lossless or WAV PCM, 16 or 24 bits, 44.1 or 48 kHz, rubato resampling, optional metadata cleanup and custom tags. The source file is protected from overwrite.
+- **PNG snapshot:** saves the current spectrogram as a clean PNG with grid and axis labels, without layer frames, cursor or UI overlays.
+- **Interface languages:** Russian, English, German and Spanish. The language selector sits in the top bar; an open help window follows a language change immediately. The chosen language is stored in the session.
+- **Session and presets:** local autosave/restore, JSON presets, undo/redo and a native help window with seven sections.
 
-- **Импорт аудио:** системный диалог и Drag & Drop, форматы FLAC, WAV, MP3, M4A, OGG. Декодирование через Symphonia, без внешних аудиоутилит. Моно дублируется в левый и правый канал.
-- **Подложка:** обрезка рабочего фрагмента, Fade In / Fade Out, ФНЧ 300-2500 Гц с крутизной 12/24/36/48 дБ/окт, Spectral Carve (band-stop только под прямоугольниками активных слоёв), Carrier Gain.
-- **Генератор дрона:** чистый стерео-фон 5-120 с, базовая частота 40-110 Гц, модуляция и сатурация. Открывается со стартового экрана и из инспектора; новая подложка заменяет текущий проект.
-- **Контент:** многострочный текст, PNG/JPG/WEBP, QR-код (ECC M), Морзе и кисть. Текстовая и графическая яркость преобразуется в амплитуду частотных бинов.
-- **Кисть:** инструменты «Кисть» и «Ластик», размер 2-72 px, жёсткость краёв 0-100%, интенсивность мазка 10-100%. Shift при клике или ведении строит прямую от точки нажатия. Каждый мазок это один шаг Undo/Redo, кнопка «Очистить рисунок» очищает маску целиком.
-- **Шрифты:** три встроенных гротеска (Russo One, Play Bold, Play) с кириллицей, плюс сканирование системных TTF/OTF. Проверка отсутствующих глифов с понятным предупреждением.
-- **Редактирование на спектрограмме:** перетаскивание рамки и плашки, восемь ручек, числовые поля, Shift для шага 0.1×, «Авто-пропорции». Для слоя кисти Ctrl + перетаскивание внутри рамки перемещает слой, не меняя маску.
-- **Слои:** от 1 до 5 независимых блоков. Новый слой автоматически занимает свободную полосу под активным или над ним. Повторный клик по выбранному режиму даёт None. Переключатель «Слой участвует в миксе» даёт Mute. Доступны Flip H и Flip V.
-- **Навигация по спектрограмме:** колесо мыши меняет масштаб времени, Ctrl, Alt или ⌘ + колесо меняет масштаб частот. При зуме появляются горизонтальный и вертикальный скроллбары. Стрелки листают видимую область, Shift ускоряет шаг. Панорама доступна по Space + ЛКМ, средней или правой кнопкой, Alt + ЛКМ. Fit и двойной клик по пустому холсту сбрасывают оба масштаба.
-- **DSP-синтез:** ISTFT 2048 с шагом 512, Hann, случайная фаза для каждого кадра и бина, микро-фейд 12 мс. Буферы слоёв кэшируются: смещение по времени, Payload Gain и Carrier Gain не пересчитывают ISTFT. Ключ кэша кисти включает хэш маски и Flip H/V.
-- **Микширование:** Carrier Gain от -24 до +12 дБ, Payload Gain от -48 до 0 дБ, Stereo Width от 0 до 100% (центр или разделение половин на L/R с сохранением слышимости в моно), мягкий лимитер с потолком -1 dBFS, защита от клиппинга. Solo играет только слои, Bypass только подложку.
-- **Спектрограмма:** WebGL2, палитры Magma, Inferno, Viridis, Grayscale, Audacity Classic, линейная и логарифмическая шкала, FFT 1024/2048/4096/8192, Hann/Blackman, dB floor/ceiling, сетка, точные координаты под курсором, шторка «До / После».
-- **Читаемость:** анализ отношения сигнала слоя к спектральной энергии подложки в его рамке. Статусы «Отличная читаемость», «Слишком ярко» и «Слишком тускло» с SNR и RMS в dBFS. При Codec Preview оценка относится к исходному миксу до сжатия.
-- **Плеер:** Web Audio API, Play/Pause, Stop, Loop рабочего фрагмента, перемотка кликом по графику или линейке, Solo, Bypass, синхронизированный курсор. Space переключает воспроизведение, удержание Space включает панораму.
-- **Справка:** отдельное окно Tauri 680×560 с возможностью ресайза. Семь разделов: быстрый старт, подложка и фильтры, режимы встраивания, звук и читаемость, спектрограмма и плеер, экспорт и анонимность, горячие клавиши.
-- **Codec Preview:** MP3 128 kbps и MP3 64 kbps через встроенный LAME (Joint Stereo), срезы выше 16 и 14 кГц как симуляция потери верхней полосы. График и плеер переключаются на результат, исходный микс остаётся в кэше. Экспорт не зависит от Codec Preview.
-- **Экспорт:** FLAC без потерь или WAV PCM, 16/24 бита, 44.1/48 кГц, ресемплинг высокого качества через rubato. По умолчанию имя получает суффикс `_encoded`, перезапись исходного файла заблокирована на уровне ядра. При активном Bypass или при всех слоях в None/Mute экспортируется чистая обработанная подложка.
-- **Метаданные:** «Удалить все метаданные» включено по умолчанию. После экспорта проверяется отсутствие теговых блоков. Можно добавить собственные TITLE, ARTIST, ALBUM, COMMENT, GENRE, DATE, TRACKNUMBER, ENCODER, DESCRIPTION, COPYRIGHT.
-- **QoL:** Undo/Redo, горячие клавиши, автосохранение и восстановление сессии, пресеты `.json`, предупреждения о низкой частоте дискретизации с предложением апсемплинга до 44 100 Гц, предложение обрезать трек длиннее 5 минут, тосты ошибок вместо системных окон.
+More detail is available in the built-in help (F1) and in [DESIGN.md](DESIGN.md).
 
-## Запуск
+## Screenshots
 
-В текущей рабочей копии готовый исполняемый файл лежит в `bin/SpectroStego.exe`: 17 381 376 байт, SHA-256 `45bee25d598cf225f25b6de1204935e116d10737313860d91ee040d99eadf2a0`. Это release-сборка 1.1.0, которая работает без внешнего сервера и содержит фронтенд, JetBrains Mono и DSP внутри. Сам бинарник в Git не коммитится: он содержит абсолютные пути сборочного окружения и должен публиковаться отдельным релизом.
+| | |
+| --- | --- |
+| ![Brush shapes on the spectrogram](shots/final/brush-drawing.png) | ![Zoomed view with scrollbars](shots/final/zoom-scrollbars.png) |
+| ![Help window](shots/final/help-window.png) | ![Empty state](shots/final/empty-state.png) |
 
-Для сборки из исходников нужны:
+## Requirements
 
-- Windows 10/11 x64 и Microsoft Edge WebView2 Runtime;
-- Node.js 20+ и npm;
-- Rust 1.96+ с тулчейном `stable-x86_64-pc-windows-msvc`;
-- Visual Studio 2022 Build Tools с C++ и Windows SDK (нужны для линковки Tauri и сборки встроенного LAME).
+- Windows 10 or 11 x64 with Microsoft Edge WebView2 Runtime
+- Node.js 20 or newer and npm
+- Rust stable with the `stable-x86_64-pc-windows-msvc` toolchain
+- Visual Studio 2022 Build Tools with the C++ workload and Windows SDK
+
+## Run from source
 
 ```powershell
-cd SpectroStego
 npm install
 npm run tauri dev
 ```
 
-Релизная сборка:
+## Build
 
 ```powershell
-npm run tauri build -- --no-bundle
+npm run release:build
 ```
 
-Готовый бинарник появится в `src-tauri/target/release/spectrostego.exe`. Для установщика можно запустить `npm run tauri build` без `--no-bundle`.
+The application binary is written to `src-tauri/target/release/spectrostego.exe`. The release script type-checks and builds the frontend, derives `--remap-path-prefix` flags for the project, Cargo home, Rustup home, user home and temporary directory, and exports them through Cargo's encoded RUSTFLAGS variable before invoking `cargo build --release`. This keeps machine-specific build paths out of the binary without storing local paths in the repository. Release builds use LTO, one codegen unit, stripped symbols and `panic = "abort"`. For development, `npm run tauri dev` and `npm run build` are sufficient.
 
-Проверка ядра:
+## Checks
 
 ```powershell
+npm run build
 npm run test:core
-npm run demo
+cd src-tauri
+cargo clippy --all-targets
 ```
 
-`npm run test:core` запускает 23 модульных и регрессионных теста Rust. `npm run demo` пересоздаёт файлы в `demo/` через реальный DSP-движок.
+`npm run test:core` runs the Rust test suite. `npm run demo` regenerates the demo assets in `demo/` through the real DSP engine.
 
-## Управление
+## Controls
 
-| Действие | Как |
+| Action | Control |
 | --- | --- |
-| Переместить слой | Потянуть рамку или плашку на спектрограмме; для кисти также Ctrl + перетаскивание внутри рамки |
-| Изменить размер слоя | Потянуть любой из восьми маркеров рамки |
-| Рисовать | Выбрать режим «Кисть» и вести указателем внутри рамки слоя |
-| Прямая линия кистью | Удерживать Shift при клике или ведении |
-| Очистить рисунок | Кнопка «Очистить рисунок» в инспекторе |
-| Точная подстройка | Shift при перетаскивании рамки или движении ползунка даёт шаг 0.1× |
-| Изменить числовое поле | Ввести значение или прокрутить колесо мыши: ±10 Гц, ±0.1 с; Shift даёт шаг 0.1× |
-| Сбросить ползунок | Двойной клик по нему |
-| Зум по времени | Колесо мыши над графиком или группа кнопок «сек» |
-| Зум по частотам | Ctrl, Alt или ⌘ + колесо мыши над графиком или группа кнопок «Гц» |
-| Прокрутка увеличенной области | Ползунки скроллбаров; стрелки ←/→ по времени, ↑/↓ по частотам, Shift ускоряет; Home и End на скроллбаре |
-| Панорамирование | Space + перетаскивание ЛКМ, средняя или правая кнопка, Alt + перетаскивание |
-| Показать весь фрагмент | Кнопка Fit или двойной клик по пустому полю графика |
-| Перемотка | Клик или перетаскивание по пустому полю графика или линейке времени |
-| Play / Pause | Короткое нажатие Space, когда фокус не в поле ввода и не открыто модальное окно |
-| Solo сигналов | `S`, повторное нажатие возвращает микс |
-| Bypass подложки | `M`, повторное нажатие возвращает микс |
-| Undo / Redo | `Ctrl+Z` / `Ctrl+Y`, также `Ctrl+Shift+Z` |
-| Быстрый экспорт | `Ctrl+E` |
-| Открыть аудио | `Ctrl+O` |
-| Вставить картинку | `Ctrl+V`, когда фокус не в текстовом поле |
-| Справка | `F1` или кнопка «Справка» в верхней панели |
-| Закрыть модальное окно | `Escape` или клик по фону |
+| Select or move a layer | Click its tab or frame; drag the frame or its label. In brush mode, Ctrl + drag inside the frame moves it without changing the drawing. |
+| Resize a layer | Drag any of the eight frame handles, or use the numeric fields. |
+| Draw | Select Brush content and drag inside the layer frame. Use the Brush/Eraser and shape controls in the inspector. |
+| Straight line, square or circle | Hold Shift while drawing Freehand, Rectangle or Ellipse. |
+| Zoom time / frequency | Mouse wheel / Ctrl or Alt + mouse wheel over the canvas. |
+| Scroll a zoomed view | Drag a scrollbar, use the arrow keys, or Shift + arrows for a larger step. |
+| Pan | Space + left drag, middle or right drag, or Alt + left drag. |
+| Play or pause | Short press of Space when focus is not in a text field. |
+| Solo / Bypass | `S` / `M`. |
+| Undo / redo | `Ctrl+Z` / `Ctrl+Y` or `Ctrl+Shift+Z`. |
+| Export / open audio | `Ctrl+E` / `Ctrl+O`. |
+| Paste an image | `Ctrl+V`. |
+| Help | `F1` or the Help button. |
 
-## Архитектура
+The complete shortcut table, brush modifiers and parameter ranges are in the in-app help.
 
-### Frontend
-
-- `src/App.tsx`: состояние проекта, история, автосохранение, горячие клавиши, сценарии импорта и экспорта.
-- `src/components/SpectrogramView.tsx`: WebGL2-шейдер палитр и частотного зума, прозрачный 2D-слой осей, рамок, масок кисти, маркеров, шторки и курсора; обработка указателя, колеса, скроллбаров и клавиш.
-- `src/lib/brush.ts`: маска 640×180, base64, штампы кисти и ластика, интерполяция сегментов.
-- `src/components/HelpWindow.tsx`, `src/lib/helpContent.tsx`: отдельное окно справки и его семь разделов.
-- `src/components/Inspector.tsx`, `CanvasPanel.tsx`: инспектор слоёв, режим кисти, Mute, Flip, Carrier Gain и панель визуализации.
-- `src/components/AdvancedModal.tsx`, `ExportModal.tsx`, `DroneModal.tsx`, `MetadataEditor.tsx`: расширенные настройки, пресеты сжатия, экспорт, дрон и теги.
-- `src/hooks/useHistory.ts`: история с объединением серий изменений ползунка в один шаг и отдельных мазков кисти в один шаг на мазок.
-- `src/hooks/usePlayer.ts`: Web Audio API, загрузка PCM-буфера, Loop, перемотка и переключение Solo/Bypass/Codec с учётом пресета.
-
-### Rust
-
-- `src-tauri/src/audio.rs`: декодирование Symphonia, ресемплинг rubato, ФНЧ-каскад, фейды, лимитер, true-peak оценка, генератор дрона.
-- `src-tauri/src/dsp.rs`: STFT-энергия для WebGL, транспонирование в row-major, Spectral Carve, высокочастотный срез для Codec Preview, ISTFT со случайной фазой, раскладка слоёв, анализ читаемости, валидация диапазона Найквиста.
-- `src-tauri/src/payload.rs`: растеризация текста через `ab_glyph`, изображения через `image`, QR через `qrcode`, Морзе, маска кисти и отражения Flip H/V, список шрифтов.
-- `src-tauri/src/export.rs`: FLAC через `flacenc`, WAV через `hound`, ресемплинг, lofty-очистка и запись тегов, SHA-256, MP3 round-trip через `mp3lame-encoder` для 128 и 64 kbps, симуляция срезов 16 и 14 кГц.
-- `src-tauri/src/engine.rs`: кэши подложки, слоёв, микса и кодека, ревизии аудио, сборка бинарного ответа, защита исходника, чистый экспорт без изменения кэша микса.
-- `src-tauri/src/commands.rs`: асинхронные Tauri-команды в `spawn_blocking`, отмена устаревших рендеров через `AtomicU64`, создание окна справки.
-
-### Бинарный IPC
-
-Массив пикселей не сериализуется в JSON. Ответ `render_preview` это `tauri::ipc::Response`:
-
-1. `SSG1`, 4 байта;
-2. длина JSON-метаданных, `u32 LE`;
-3. ширина и высота текстуры, два `u32 LE`;
-4. JSON `RenderMeta` в UTF-8;
-5. `width × height` байт энергии итогового микса, 0 = -120 дБ, 255 = 0 дБ;
-6. при включённой шторке ещё столько же байт исходной подложки.
-
-Текстура R8 загружается в WebGL2 и окрашивается палитрой в шейдере, поэтому смена палитры и dB-диапазона не вызывает Rust-рендер. При движении по таймлайну старый текстурный буфер быстро пересемплируется по времени до прихода нового. Частотный диапазон вида передаётся в шейдер через uniforms, поэтому вертикальный зум тоже не требует перерисовки данных на лету.
-
-### Отмена, кэши и производительность
-
-- Каждый новый запрос увеличивает поколение рендера. Устаревший рендер проверяет его в синтезе и параллельных столбцах STFT и возвращает `cancelled`.
-- Подложка пересчитывается только при смене файла, обрезки, ФНЧ или Spectral Carve. Вырезаемые полосы Spectral Carve строятся только для активных слоёв.
-- Ключ кэша слоя не включает `startSec` и общий Payload Gain, поэтому эти параметры меняются без повторного ISTFT. Для кисти ключ включает SHA-256 маски, Flip H и Flip V. Mute и None пропускаются без синтеза.
-- Carrier Gain применяется на этапе микширования: изменение громкости подложки не требует повторного синтеза слоёв.
-- Спектрограмма ограничена шириной поля графика (до 1800 столбцов) и высотой `FFT/2` (до 4096 строк для FFT 8192).
-- Вычисление STFT распараллелено через rayon. Синтез слоёв и микширование выполняются в фоновом пуле Tauri.
-- Экспорт с Bypass считает чистую подложку отдельно и не заменяет закэшированный микс. Кодек кэшируется по ключу микса и выбранному пресету.
-
-## Проверка и доказательства
-
-Подробный отчёт: [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md). Проверка правил antislop: [docs/DELIVERY_GATE.md](docs/DELIVERY_GATE.md).
-
-Коротко:
-
-- 23 теста Rust проходят: `cargo test --lib`, 0 failed. Новые тесты покрывают маску кисти, Mute/None и чистый экспорт, Carrier Gain, отсутствие подмены кэша микса при Bypass-экспорте, MP3 64 kbps и срезы 16/14 кГц.
-- Сборка фронтенда: `npx tsc --noEmit` и `npm run build` завершились успешно. В финальной release-сборке Tauri отказалась от Vite-сервера и использует встроенный фронтенд.
-- Браузерная проверка интерфейса с моком Tauri: рисование кистью и маска, Undo кисти, None и снятие рамки, зум времени и частот с появлением двух скроллбаров, стрелки, переключение пресетов Codec Preview, окно справки 680×560 и 560×560, загруженный экран 390×780.
-- Нативные проверки release-сборки: создание дрона, мазок кисти с пересчётом читаемости, Undo/Redo, Mute и None, Carrier Gain, Flip H, кнопки «сек»/«Гц», два скроллбара с перетаскиванием, стрелки, Space + ЛКМ, F1 и окно справки, реальный MP3 64 kbps Codec Preview, уведомления экспорта при Bypass и без активных слоёв.
-- Независимый рендер FFmpeg (`showspectrumpic`, линейная шкала) показывает чёткие надписи **SPECTRO** и **ПРИВЕТ / МИР** в диапазоне примерно 5.8-12.6 кГц: [spectrogram_ffmpeg.png](demo/spectrogram_ffmpeg.png), [native_export_spectrogram.png](demo/native_export_spectrogram.png).
-- Экспортированный из нативного окна [native_export.flac](demo/native_export.flac) содержит только блок STREAMINFO, без Vorbis Comments и иных тегов. `ffprobe` и `ffmpeg` декодируют его как FLAC 44.1 кГц, stereo, 16 бит, 12.000 с; `volumedetect` даёт max volume -6.1 дБ.
-- [spectro_demo.flac](demo/spectro_demo.flac): 16 бит / 44.1 кГц, 500 778 байт, SHA-256 `90f7c0e1d751c9ae4b5b7b69999d3e2125573f3b32f4f1c3b11e4a6fdc139421`; max volume -5.3 дБ, mean -12.5 дБ.
-- [spectro_demo.wav](demo/spectro_demo.wav): PCM S24LE, 48 кГц, 2 канала, 3 456 068 байт, теги отсутствуют.
-
-Чистые скриншоты релизного окна Tauri: [основной экран](shots/final/studio-main.png), [кисть](shots/final/brush-drawing.png), [зум со скроллбарами](shots/final/zoom-scrollbars.png), [окно справки](shots/final/help-window.png), [пустое состояние](shots/final/empty-state.png).
-
-## Ограничения и честные примечания
-
-- **Codec Preview:** MP3 128 и 64 kbps кодируются и декодируются реально через LAME. Срезы 16 и 14 кГц только фильтруют верхнюю полосу в памяти и не являются настоящими кодеками OGG, Opus, AAC или Telegram. Оценка читаемости в этом режиме относится к исходному миксу до сжатия.
-- **Кисть:** маска имеет фиксированное разрешение 640×180. Толщина задаётся в экранных пикселях на момент рисования; зум масштабирует уже нарисованное. Давление пера, сглаживание и отдельные слои внутри одной маски не поддерживаются. После очистки или смены режима на None маска остаётся в проекте для возврата.
-- **FFT-анализ и синтез:** выбор FFT 1024-8192 и окна Hann/Blackman относится к отображению и предупреждению о толщине штрихов. ISTFT-синтез всегда использует 2048/Hann/512, как указано в расширенных настройках.
-- **Фаза:** используется случайная фаза для каждого кадра. Итерации Гриффина-Лима не реализованы.
-- **Апсемплинг:** преобразование 22.05 → 44.1 кГц расширяет сетку частот, но не восстанавливает информацию выше исходного Найквиста. Для файлов с обрезанным верхом спектра баннер предупреждает о потере и не предлагает преобразование частоты, если она уже не ниже 44.1 кГц.
-- **Проверка сторонними анализаторами:** в окружении сборки не было Audacity, Sonic Visualiser и Spek. Спектрограммы сняты независимым инструментом FFmpeg/Libavfilter. Формат и метаданные проверены `ffprobe`, `ffmpeg` и разбором блоков FLAC.
-- **60 FPS:** плавность обеспечивается WebGL2, requestAnimationFrame для курсора и фоновым рендером вне UI-потока. Инструментальный замер FPS в WebView2 не проводился.
-- **Форматы, проверенные вживую:** WAV (PCM 16, моно 22.05 кГц), FLAC 16 бит 44.1 кГц, MP3, созданный LAME; изображение PNG. Остальные заявленные кодеки и контейнеры (M4A/AAC, OGG/Vorbis, JPG, WEBP, WAV 24 бит при импорте) подключены в Symphonia и image, но не проверялись отдельными файлами. Экспорт WAV 24 бит проверен.
-- **Системные шрифты:** зависят от установленных в Windows шрифтов. Встроенные Russo One, Play Bold и Play проверены на латинице и кириллице. Файлы лицензий OFL лежат в `src-tauri/assets/fonts/`.
-- **Clipboard и Drag & Drop:** команда вставки из буфера и подписка Tauri на перетаскивание реализованы; вручную в нативном окне проверены системные диалоги и кнопка выбора файла. Физический жест Drag & Drop и вставка реального изображения из буфера автоматически не воспроизводились.
-- **Автосохранение:** хранится в локальном профиле WebView2 на этом компьютере. Для переноса настроек используйте «Сохранить пресет». Звук в сессии не хранится: при восстановлении подложка читается из исходного пути или пересоздаётся дрон по параметрам.
-- **Подпись:** исполняемый файл не подписан сертификатом. Это локальная сборка, а не публикация в магазине приложений.
-- **LAME:** библиотека LAME распространяется по LGPL и собрана в составе приложения для Codec Preview. Если планируется публичное распространение, проверьте требования LGPL для вашей поставки.
-
-## Структура проекта
+## Project layout
 
 ```text
 SpectroStego/
-  bin/SpectroStego.exe       готовое приложение
-  demo/                      демо-аудио, пресет и независимые спектрограммы
-  docs/ACCEPTANCE.md         журнал проверки
-  shots/final/               чистые скриншоты нативного приложения
-  src/                       React + TypeScript + Tailwind
-  src/lib/helpContent.tsx    текст окна справки
-  src-tauri/src/             Rust DSP-ядро и Tauri-команды
-  src-tauri/assets/fonts/    встроенные шрифты и лицензии OFL
-  DESIGN.md                  обоснование визуальных решений
+  src/                    React + TypeScript interface, i18n dictionaries and help renderer
+    i18n/                 ru.ts, en.ts, de.ts, es.ts
+    components/           spectrogram, inspector, dialogs, help and controls
+    lib/                  API bridge, defaults, brush model, help schema
+  src-tauri/              Rust DSP engine and Tauri commands
+    src/                  audio, dsp, payload, export, engine, commands
+    assets/fonts/         bundled Russo One, Play and Play Bold with OFL licenses
+  demo/                   demo audio and generated reference assets
+  shots/final/            application screenshots
+  scripts/                release build and path-remapping helper
+  .github/workflows/      tagged release build
+  DESIGN.md               visual and interaction design notes
+  LICENSE                 MIT license
 ```
 
-Все изменения проекта находятся внутри подпапки `SpectroStego`.
+## Privacy
+
+Audio, images, tags, local sessions and presets are processed on this computer. The application does not upload them. The Codec Preview encoder and decoder and the FLAC/WAV writers all run in-process.
+
+## Limitations
+
+- Codec Preview MP3 modes are real LAME round trips. The 16 kHz and 14 kHz modes are upper-band cutoff simulations, not OGG/Opus/AAC or messenger-specific codecs.
+- The brush mask resolution is fixed at 640×180. Brush thickness is defined in screen pixels at drawing time; zoom scales the finished mask. Pen pressure and stroke smoothing are not implemented.
+- Display FFT size and window are independent of layer synthesis, which always uses ISTFT 2048, hop 512 and a Hann window.
+- Upsampling does not restore frequencies already absent from the source. It only widens the usable layer grid up to the new Nyquist limit.
+- System fonts depend on what is installed. The bundled fonts cover Latin and Cyrillic.
+- The executable is not code-signed. LAME is distributed under LGPL; review its distribution requirements if you redistribute builds.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
