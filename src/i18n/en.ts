@@ -27,8 +27,6 @@ export const ui = {
   "Then insert an image into the layer.": "Then insert an image into the layer.",
   "Image loaded": "Image loaded",
   "Proportions are fitted to the linear scale.": "Proportions are fitted to the linear scale.",
-  "All five layers are in use": "All five layers are in use",
-  "Select a layer of type Image or remove another layer.": "Select a layer of type Image or remove another layer.",
   "Image added as a new layer": "Image added as a new layer",
   "Proportions are fitted automatically.": "Proportions are fitted automatically.",
   "Could not select image": "Could not select image",
@@ -232,8 +230,9 @@ export const ui = {
   "Content layers": "Content layers",
   "Layer {number}: {kind}": "Layer {number}: {kind}",
   "Add layer": "Add layer",
+  "Duplicate layer": "Duplicate layer",
   "Remove active layer": "Remove active layer",
-  "Layers: {count} of 5. Each layer can be moved and resized independently.": "Layers: {count} of 5. Each layer can be moved and resized independently.",
+  "Layers: {count}. Each layer can be moved and resized independently.": "Layers: {count}. Each layer can be moved and resized independently.",
   "More warnings: {count}": "More warnings: {count}",
   "Placement": "Placement",
   "Min frequency, Hz": "Min frequency, Hz",
@@ -260,16 +259,20 @@ export const ui = {
   "Brush": "Brush",
   "Caption": "Caption",
   "Enter text. Multiple lines are supported…": "Enter text. Multiple lines are supported…",
-  "A line break creates a second line on the spectrogram. Built-in fonts support Latin and Cyrillic.": "A line break creates a second line on the spectrogram. Built-in fonts support Latin and Cyrillic.",
+  "A line break creates a second line on the spectrogram. Built-in fonts support basic and extended Latin and Cyrillic.": "A line break creates a second line on the spectrogram. Built-in fonts support basic and extended Latin and Cyrillic.",
   "Font": "Font",
   "Russo One and Play Bold give the densest strokes. Installed system fonts appear in the shared list.": "Russo One and Play Bold give the densest strokes. Installed system fonts appear in the shared list.",
   "Built-in fonts": "Built-in fonts",
   "Loading fonts…": "Loading fonts…",
   "System fonts ({count})": "System fonts ({count})",
+  " · Cyrillic + extended Latin": " · Cyrillic + extended Latin",
+  " · Cyrillic + Latin": " · Cyrillic + Latin",
+  " · Extended Latin (DE/ES)": " · Extended Latin (DE/ES)",
+  " · Basic Latin": " · Basic Latin",
   " · Cyrillic": " · Cyrillic",
-  " · Latin only": " · Latin only",
+  " · Limited glyphs": " · Limited glyphs",
   "Scanning system fonts…": "Scanning system fonts…",
-  "The font lacks glyphs: {glyphs}. Choose a font with Cyrillic support or remove these characters.": "The font lacks glyphs: {glyphs}. Choose a font with Cyrillic support or remove these characters.",
+  "The font lacks glyphs: {glyphs}. Choose a font that supports these characters or remove them.": "The font lacks glyphs: {glyphs}. Choose a font that supports these characters or remove them.",
   "Font size": "Font size",
   "Tracking": "Tracking",
   "Line height": "Line height",
@@ -655,7 +658,8 @@ export const help: HelpDictionary = {
       {
         "kind": "ul",
         "items": [
-          "Up to five layers. Select one with an inspector tab or by clicking its frame on the spectrogram. The plus and trash buttons add and remove layers; the last layer cannot be removed.",
+          "The number of layers is not limited. Select one with an inspector tab or by clicking its frame on the spectrogram. The plus button adds a layer, the duplicate button copies the active layer with all settings and moves the copy 0.5 s later, or directly after the original when there is no room. The trash button removes the active layer; the last layer cannot be removed.",
+          "The layer tab strip scrolls horizontally. Drag it with the left mouse button or use the mouse wheel over it; a click without movement selects a tab, while movement of more than a few pixels scrolls the strip. The active tab is brought into view automatically, and the add, duplicate and remove buttons remain pinned on the right.",
           "Placement sets minimum and maximum frequency, start time and duration. The frame can be dragged and resized by its eight handles or moved with numeric fields.",
           "Auto proportions fits the layer duration to the drawing proportions on the linear frequency scale.",
           "Clicking the active mode button again selects None: the frame and signal disappear, but the layer stays in the project. Selecting any mode brings it back.",
@@ -672,8 +676,8 @@ export const help: HelpDictionary = {
       {
         "kind": "ul",
         "items": [
-          "The Caption field is multiline. Each line break creates a new line of signal. Built-in fonts support Latin and Cyrillic.",
-          "Fonts: built-in Russo One, Play Bold and Play plus installed system fonts. Check for missing glyphs in the inspector before export.",
+          "The Caption field is multiline. Each line break creates a new line of signal. Built-in fonts support basic and extended Latin and Cyrillic.",
+          "Fonts: built-in Russo One, Play Bold and Play plus installed system fonts. The font list marks basic Latin, extended Latin (German and Spanish diacritics), Cyrillic and their combinations. Check for missing glyphs in the inspector before export.",
           "Font size 36–220 px; tracking -4 to 24 px; line height 0.85–1.6; outline 0–6 px."
         ]
       },
@@ -684,7 +688,7 @@ export const help: HelpDictionary = {
       {
         "kind": "ul",
         "items": [
-          "Formats PNG, JPG and WEBP; load with Choose file or paste with Ctrl+V. If the active layer is not an image, a new layer is created while a slot is free.",
+          "Formats PNG, JPG and WEBP; load with Choose file or paste with Ctrl+V. If the active layer is not an image, a new layer is created; the number of layers is not limited.",
           "Images are converted to grayscale. Bright pixels produce signal and dark pixels produce silence. Invert, brightness, contrast and gamma are adjustable.",
           "An image that becomes completely black after processing is treated as empty."
         ]
@@ -799,7 +803,7 @@ export const help: HelpDictionary = {
       {
         "kind": "ul",
         "items": [
-          "Mouse wheel over the canvas zooms time around the cursor. Ctrl, Alt or ⌘ with the wheel zooms frequencies.",
+          "Mouse wheel over the canvas, with or without Shift, zooms time around the cursor. Ctrl, Alt or ⌘ with the wheel zooms frequencies.",
           "A horizontal scrollbar appears under the time scale when time is zoomed; a vertical scrollbar appears on the right when frequencies are zoomed. Drag a thumb or click a track.",
           "The sec zoom group controls time zoom, the Hz group controls frequency zoom. The Fit button resets both.",
           "←/→ scroll time and ↑/↓ scroll frequency in a zoomed view. Shift moves faster.",
@@ -827,7 +831,7 @@ export const help: HelpDictionary = {
       {
         "kind": "ul",
         "items": [
-          "The PNG snapshot button in the top bar saves the current spectrogram as a clean PNG with frequency and time grids and axis labels, without layer frames, cursor or other UI overlays.",
+          "The PNG snapshot button in the top bar saves the rendered spectrogram as a clean PNG with frequency and time grids and axis labels, without layer frames, cursor or other UI overlays. If Before / After is active, its divider and labels are included.",
           "The suggested name is <track>_spectrogram.png, where the track stem comes from the current carrier. The PNG is rendered at twice the canvas resolution."
         ]
       },
@@ -923,7 +927,7 @@ export const help: HelpDictionary = {
           },
           {
             "action": "Time zoom",
-            "keys": "Mouse wheel over canvas"
+            "keys": "Mouse wheel or Shift + mouse wheel over canvas"
           },
           {
             "action": "Frequency zoom",
@@ -944,6 +948,10 @@ export const help: HelpDictionary = {
           {
             "action": "Precise drag",
             "keys": "Shift + layer frame, sliders, numeric fields"
+          },
+          {
+            "action": "Scroll layer tabs",
+            "keys": "Drag the tab strip horizontally or use the mouse wheel over it"
           },
           {
             "action": "Straight brush line",

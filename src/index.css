@@ -1220,7 +1220,17 @@ button {
   align-items: flex-end;
   gap: 3px;
   overflow-x: auto;
+  overscroll-behavior: contain;
   scrollbar-width: none;
+  user-select: none;
+}
+
+.layer-tabs .layer-tab {
+  cursor: grab;
+}
+
+.layer-tabs.is-dragging .layer-tab {
+  cursor: grabbing;
 }
 
 .layer-tabs::-webkit-scrollbar {
@@ -1274,10 +1284,15 @@ button {
 }
 
 .layer-tab-actions {
+  position: sticky;
+  right: 0;
+  z-index: 2;
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   gap: 1px;
   padding-bottom: 2px;
+  background: var(--panel);
 }
 
 .layer-tab-actions .icon-btn {

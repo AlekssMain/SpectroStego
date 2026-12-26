@@ -28,8 +28,6 @@ export const ui = {
   "Then insert an image into the layer.": "Después, inserte una imagen en la capa.",
   "Image loaded": "Imagen cargada",
   "Proportions are fitted to the linear scale.": "Las proporciones se ajustan a la escala lineal.",
-  "All five layers are in use": "Las cinco capas están ocupadas",
-  "Select a layer of type Image or remove another layer.": "Seleccione una capa de tipo Imagen o elimine otra capa.",
   "Image added as a new layer": "Imagen añadida como nueva capa",
   "Proportions are fitted automatically.": "Las proporciones se ajustan automáticamente.",
   "Could not select image": "No se pudo seleccionar la imagen",
@@ -233,8 +231,9 @@ export const ui = {
   "Content layers": "Capas de contenido",
   "Layer {number}: {kind}": "Capa {number}: {kind}",
   "Add layer": "Añadir capa",
+  "Duplicate layer": "Duplicar capa",
   "Remove active layer": "Eliminar capa activa",
-  "Layers: {count} of 5. Each layer can be moved and resized independently.": "Capas: {count} de 5. Cada capa se puede mover y redimensionar por separado.",
+  "Layers: {count}. Each layer can be moved and resized independently.": "Capas: {count}. Cada capa se puede mover y redimensionar por separado.",
   "More warnings: {count}": "Más advertencias: {count}",
   "Placement": "Colocación",
   "Min frequency, Hz": "Frec. mín., Hz",
@@ -261,16 +260,20 @@ export const ui = {
   "Brush": "Pincel",
   "Caption": "Texto",
   "Enter text. Multiple lines are supported…": "Introduzca texto. Se admiten varias líneas…",
-  "A line break creates a second line on the spectrogram. Built-in fonts support Latin and Cyrillic.": "Un salto de línea crea una segunda línea en el espectrograma. Las fuentes integradas admiten latín y cirílico.",
+  "A line break creates a second line on the spectrogram. Built-in fonts support basic and extended Latin and Cyrillic.": "Un salto de línea crea una segunda línea en el espectrograma. Las fuentes integradas admiten latín básico y extendido, además de cirílico.",
   "Font": "Fuente",
   "Russo One and Play Bold give the densest strokes. Installed system fonts appear in the shared list.": "Russo One y Play Bold dan los trazos más densos. Las fuentes del sistema instaladas aparecen en la lista común.",
   "Built-in fonts": "Fuentes integradas",
   "Loading fonts…": "Cargando fuentes…",
   "System fonts ({count})": "Fuentes del sistema ({count})",
+  " · Cyrillic + extended Latin": " · cirílico + latín extendido",
+  " · Cyrillic + Latin": " · cirílico + latín",
+  " · Extended Latin (DE/ES)": " · latín extendido (DE/ES)",
+  " · Basic Latin": " · latín básico",
   " · Cyrillic": " · cirílico",
-  " · Latin only": " · solo latín",
+  " · Limited glyphs": " · glifos limitados",
   "Scanning system fonts…": "Explorando fuentes del sistema…",
-  "The font lacks glyphs: {glyphs}. Choose a font with Cyrillic support or remove these characters.": "A la fuente le faltan glifos: {glyphs}. Elija una fuente con soporte cirílico o elimine esos caracteres.",
+  "The font lacks glyphs: {glyphs}. Choose a font that supports these characters or remove them.": "A la fuente le faltan glifos: {glyphs}. Elija una fuente que admita estos caracteres o elimínelos.",
   "Font size": "Tamaño de fuente",
   "Tracking": "Interletraje",
   "Line height": "Altura de línea",
@@ -654,7 +657,8 @@ export const help: HelpDictionary = {
       {
         "kind": "ul",
         "items": [
-          "Hasta cinco capas. Seleccione una con una pestaña del inspector o haciendo clic en su marco del espectrograma. Los botones más y papelera añaden y eliminan capas; la última capa no se puede eliminar.",
+          "El número de capas no está limitado. Seleccione una con una pestaña del inspector o haciendo clic en su marco del espectrograma. El botón más añade una capa, el botón duplicar copia la capa activa con todos sus ajustes y desplaza la copia 0,5 s más tarde, o justo después del original cuando no hay espacio en la pista. El botón papelera elimina la capa activa; la última capa no se puede eliminar.",
+          "La tira de pestañas de capas se desplaza horizontalmente. Arrástrela con el botón izquierdo del ratón o use la rueda del ratón sobre ella; un clic sin movimiento selecciona una pestaña, mientras que un movimiento de más de unos pocos píxeles desplaza la tira. La pestaña activa se lleva automáticamente a la zona visible y los botones de añadir, duplicar y eliminar permanecen fijos a la derecha.",
           "Colocación define la frecuencia mínima y máxima, el inicio y la duración. El marco se puede arrastrar, redimensionar con sus ocho tiradores o mover con campos numéricos.",
           "Proporciones automáticas ajusta la duración de la capa a las proporciones del dibujo en la escala lineal de frecuencias.",
           "Al pulsar de nuevo el botón activo del modo se selecciona None: el marco y la señal desaparecen, pero la capa permanece en el proyecto. Elegir cualquier modo la recupera.",
@@ -671,8 +675,8 @@ export const help: HelpDictionary = {
       {
         "kind": "ul",
         "items": [
-          "El campo Texto admite varias líneas. Cada salto de línea crea una nueva línea de señal. Las fuentes integradas admiten latín y cirílico.",
-          "Fuentes: integradas Russo One, Play Bold y Play, además de las fuentes del sistema instaladas. Compruebe los glifos que falten en el inspector antes de exportar.",
+          "El campo Texto admite varias líneas. Cada salto de línea crea una nueva línea de señal. Las fuentes integradas admiten latín básico y extendido, además de cirílico.",
+          "Fuentes: integradas Russo One, Play Bold y Play, además de las fuentes del sistema instaladas. La lista de fuentes marca latín básico, latín extendido (diacríticos alemanes y españoles), cirílico y sus combinaciones. Compruebe los glifos que falten en el inspector antes de exportar.",
           "Tamaño de fuente 36–220 px; interletraje -4 a 24 px; altura de línea 0,85–1,6; contorno 0–6 px."
         ]
       },
@@ -683,7 +687,7 @@ export const help: HelpDictionary = {
       {
         "kind": "ul",
         "items": [
-          "Formatos PNG, JPG y WEBP; cargue con Elegir archivo o pegue con Ctrl+V. Si la capa activa no es una imagen, se crea una nueva mientras haya un espacio libre.",
+          "Formatos PNG, JPG y WEBP; cargue con Elegir archivo o pegue con Ctrl+V. Si la capa activa no es una imagen, se crea una nueva; el número de capas no está limitado.",
           "Las imágenes se convierten a escala de grises. Los píxeles claros producen señal y los oscuros silencio. Se pueden ajustar invertir, brillo, contraste y gamma.",
           "Una imagen que queda completamente negra tras el procesado se trata como vacía."
         ]
@@ -798,7 +802,7 @@ export const help: HelpDictionary = {
       {
         "kind": "ul",
         "items": [
-          "La rueda del ratón sobre el lienzo amplía el tiempo alrededor del cursor. Ctrl, Alt o ⌘ con la rueda amplían las frecuencias.",
+          "La rueda del ratón sobre el lienzo amplía el tiempo alrededor del cursor, también con Shift pulsado. Ctrl, Alt o ⌘ con la rueda amplían las frecuencias.",
           "Al ampliar el tiempo aparece una barra de desplazamiento horizontal bajo la escala temporal; al ampliar las frecuencias aparece una vertical a la derecha. Arrastre el pulsador o haga clic en la pista.",
           "El grupo de zoom s controla el tiempo y el grupo Hz las frecuencias. El botón Fit restablece ambos.",
           "←/→ desplazan el tiempo y ↑/↓ las frecuencias en una vista ampliada. Shift mueve más rápido.",
@@ -826,7 +830,7 @@ export const help: HelpDictionary = {
       {
         "kind": "ul",
         "items": [
-          "El botón Instantánea PNG de la barra superior guarda el espectrograma actual como un PNG limpio con rejillas de frecuencia y tiempo y etiquetas de ejes, sin marcos de capas, cursor ni otras superposiciones de la interfaz.",
+          "El botón Instantánea PNG de la barra superior guarda el espectrograma renderizado como un PNG limpio con rejillas de frecuencia y tiempo y etiquetas de ejes, sin marcos de capas, cursor ni otras superposiciones de la interfaz. Si Antes/Después está activo, se incluyen la línea divisoria y sus etiquetas.",
           "El nombre sugerido es <track>_spectrogram.png, donde el nombre base procede de la portadora actual. El PNG se renderiza al doble de resolución del lienzo."
         ]
       },
@@ -922,7 +926,7 @@ export const help: HelpDictionary = {
           },
           {
             "action": "Zoom de tiempo",
-            "keys": "Rueda del ratón sobre el lienzo"
+            "keys": "Rueda del ratón o Shift + rueda del ratón sobre el lienzo"
           },
           {
             "action": "Zoom de frecuencia",
@@ -943,6 +947,10 @@ export const help: HelpDictionary = {
           {
             "action": "Arrastre preciso",
             "keys": "Shift + marco de capa, deslizadores, campos numéricos"
+          },
+          {
+            "action": "Desplazar pestañas de capas",
+            "keys": "Arrastrar la tira de pestañas horizontalmente o usar la rueda del ratón sobre ella"
           },
           {
             "action": "Línea recta con el pincel",

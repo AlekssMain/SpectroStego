@@ -10,7 +10,7 @@ import type {
 } from "../types";
 import { getLanguage, translate, type Language, type Translator } from "../i18n";
 
-export const APP_VERSION = "1.1.0";
+export const APP_VERSION = "1.2.0";
 
 export const DEFAULT_DISPLAY: DisplaySettings = {
   fftSize: 2048,

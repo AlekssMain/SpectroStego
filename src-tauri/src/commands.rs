@@ -267,3 +267,39 @@ pub fn save_png_snapshot(path: String, data_url: String) -> CmdResult<()> {
     std::fs::write(target, bytes).map_err(|e| format!("Не удалось сохранить PNG-снимок: {e}"))?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn temp_dir(label: &str) -> std::path::PathBuf {
+        let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("spectrostego_snapshot_{label}_{}_{}", std::process::id(), stamp));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn png_snapshot_writes_valid_data_and_rejects_wrong_extension_or_signature() {
+        let dir = temp_dir("validation");
+        let png = base64::engine::general_purpose::STANDARD
+            .decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
+            .unwrap();
+        let data_url = format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(&png));
+
+        let target = dir.join("snapshot.png");
+        save_png_snapshot(target.to_string_lossy().to_string(), data_url.clone()).unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), png);
+
+        let wrong_extension = dir.join("snapshot.jpg");
+        assert!(save_png_snapshot(wrong_extension.to_string_lossy().to_string(), data_url.clone()).is_err());
+
+        let wrong_signature = dir.join("broken.png");
+        assert!(save_png_snapshot(wrong_signature.to_string_lossy().to_string(), "data:image/png;base64,AAAA".into()).is_err());
+
+        let missing_parent = dir.join("missing").join("snapshot.png");
+        assert!(save_png_snapshot(missing_parent.to_string_lossy().to_string(), data_url).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

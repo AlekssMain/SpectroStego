@@ -16,6 +16,9 @@ const MAX_IMAGE_W: usize = 840;
 const MAX_IMAGE_H: usize = 360;
 pub const BRUSH_WIDTH: usize = 640;
 pub const BRUSH_HEIGHT: usize = 180;
+const BASIC_LATIN: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+const EXTENDED_LATIN: &str = "äöüßñáéíóú";
+const CYRILLIC: &str = "ЖжЯяЁё";
 
 struct BuiltinFont {
     id: &'static str,
@@ -58,8 +61,20 @@ pub fn load_font(id: &str) -> Result<FontArc> {
     parse_font(&bytes)
 }
 
+fn font_supports_glyphs(font: &FontArc, glyphs: &str) -> bool {
+    glyphs.chars().all(|c| font.glyph_id(c).0 != 0)
+}
+
+fn font_supports_basic_latin(font: &FontArc) -> bool {
+    font_supports_glyphs(font, BASIC_LATIN)
+}
+
+fn font_supports_extended_latin(font: &FontArc) -> bool {
+    font_supports_basic_latin(font) && font_supports_glyphs(font, EXTENDED_LATIN)
+}
+
 fn font_supports_cyrillic(font: &FontArc) -> bool {
-    ['Ж', 'я', 'Ё', 'A'].iter().all(|c| font.glyph_id(*c).0 != 0)
+    font_supports_glyphs(font, CYRILLIC)
 }
 
 pub fn missing_glyphs(font_id: &str, text: &str) -> Result<Vec<char>> {
@@ -151,9 +166,11 @@ fn collect_fonts(dir: &Path, out: &mut Vec<FontInfo>, seen: &mut std::collection
         }
         let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("Font");
         let name = family.unwrap_or_else(|| stem.to_string());
-        let supports_cyrillic = face.glyph_index('Ж').is_some() && face.glyph_index('я').is_some();
-        let supports_latin = face.glyph_index('A').is_some();
-        if !supports_cyrillic && !supports_latin {
+        let supports_cyrillic = CYRILLIC.chars().all(|c| face.glyph_index(c).is_some());
+        let supports_basic_latin = BASIC_LATIN.chars().all(|c| face.glyph_index(c).is_some());
+        let supports_extended_latin = supports_basic_latin
+            && EXTENDED_LATIN.chars().all(|c| face.glyph_index(c).is_some());
+        if !supports_cyrillic && !supports_basic_latin {
             continue;
         }
         out.push(FontInfo {
@@ -161,6 +178,8 @@ fn collect_fonts(dir: &Path, out: &mut Vec<FontInfo>, seen: &mut std::collection
             name: format!("{} · {}", name, stem),
             source: "system".into(),
             supports_cyrillic,
+            supports_basic_latin,
+            supports_extended_latin,
             path: Some(p.to_string()),
         });
     }
@@ -176,6 +195,8 @@ pub fn list_fonts() -> Vec<FontInfo> {
                 name: b.name.into(),
                 source: "builtin".into(),
                 supports_cyrillic: font.as_ref().map(font_supports_cyrillic).unwrap_or(true),
+                supports_basic_latin: font.as_ref().map(font_supports_basic_latin).unwrap_or(true),
+                supports_extended_latin: font.as_ref().map(font_supports_extended_latin).unwrap_or(true),
                 path: None,
             }
         })
@@ -621,6 +642,16 @@ mod tests {
         assert!(raster.height > 80 && raster.height <= MAX_TEXT_H);
         assert!(raster.data.iter().filter(|v| **v > 0.5).count() > 2000);
         assert!(missing_glyphs("builtin:russo", "Привет, мир! 123").unwrap().is_empty());
+    }
+
+    #[test]
+    fn builtin_fonts_report_full_latin_and_cyrillic_support() {
+        for builtin in BUILTIN_FONTS {
+            let font = parse_font(builtin.bytes).unwrap();
+            assert!(font_supports_basic_latin(&font), "{} lacks basic Latin", builtin.name);
+            assert!(font_supports_extended_latin(&font), "{} lacks extended Latin", builtin.name);
+            assert!(font_supports_cyrillic(&font), "{} lacks Cyrillic", builtin.name);
+        }
     }
 
     #[test]

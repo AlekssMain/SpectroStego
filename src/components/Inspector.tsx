@@ -1,3 +1,4 @@
+import { useEffect, useRef, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 import type {
   CarrierFilters,
   ExportSettings,
@@ -20,14 +21,32 @@ import {
 import { Accordion, IconButton, NumberField, Segmented, SelectField, Slider, Toggle } from "./controls";
 import { Icon } from "./Icon";
 import { MetadataEditor } from "./MetadataEditor";
-import { useI18n } from "../i18n";
+import { useI18n, type Translator } from "../i18n";
 import { localizeBackend } from "../i18n/backend";
 
 const KEYLESS_CHANGE = "inspector-field";
+const TAB_DRAG_THRESHOLD = 5;
+
+interface TabsDragState {
+  pointerId: number;
+  startX: number;
+  startY: number;
+  startScroll: number;
+  dragging: boolean;
+}
 
 function layerFileName(path: string | null): string {
   if (!path) return "";
   return path.split(/[\\/]/).pop() || path;
+}
+
+function fontSupportLabel(font: FontInfo, t: Translator): string {
+  if (font.supportsCyrillic && font.supportsExtendedLatin) return t(" · Cyrillic + extended Latin");
+  if (font.supportsCyrillic && font.supportsBasicLatin) return t(" · Cyrillic + Latin");
+  if (font.supportsExtendedLatin) return t(" · Extended Latin (DE/ES)");
+  if (font.supportsBasicLatin) return t(" · Basic Latin");
+  if (font.supportsCyrillic) return t(" · Cyrillic");
+  return t(" · Limited glyphs");
 }
 
 export function Inspector({
@@ -41,6 +60,7 @@ export function Inspector({
   clipDuration,
   onSelectLayer,
   onAddLayer,
+  onDuplicateLayer,
   onRemoveLayer,
   onUpdateLayer,
   onChangeKind,
@@ -65,6 +85,7 @@ export function Inspector({
   clipDuration: number;
   onSelectLayer: (id: number) => void;
   onAddLayer: () => void;
+  onDuplicateLayer: () => void;
   onRemoveLayer: (id: number) => void;
   onUpdateLayer: (id: number, patch: Partial<Layer>, coalesceKey?: string) => void;
   onChangeKind: (id: number, kind: PayloadKind) => void;
@@ -81,6 +102,113 @@ export function Inspector({
 }) {
   const { t } = useI18n();
   const layer = project.layers.find((l) => l.id === selectedLayerId) ?? project.layers[0];
+  const tabsRef = useRef<HTMLDivElement>(null);
+  const tabsDragRef = useRef<TabsDragState | null>(null);
+  const suppressTabClickRef = useRef(false);
+
+  useEffect(() => {
+    const el = tabsRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      const max = el.scrollWidth - el.clientWidth;
+      if (max <= 0) return;
+      const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? Math.max(1, el.clientWidth) : 1;
+      const dominant = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+      const delta = dominant * unit;
+      if (delta === 0) return;
+      el.scrollLeft = clamp(el.scrollLeft + delta, 0, max);
+      e.preventDefault();
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, []);
+
+  useEffect(() => {
+    const el = tabsRef.current;
+    if (!el) return;
+    const frame = requestAnimationFrame(() => {
+      const active = el.querySelector<HTMLElement>(".layer-tab.is-active");
+      if (!active) return;
+      const reduced = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      active.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "nearest", inline: "nearest" });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [layer.id, project.layers.length]);
+
+  useEffect(() => {
+    const reset = () => {
+      tabsDragRef.current = null;
+      suppressTabClickRef.current = false;
+      tabsRef.current?.classList.remove("is-dragging");
+    };
+    window.addEventListener("blur", reset);
+    return () => window.removeEventListener("blur", reset);
+  }, []);
+
+  const startTabDrag = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const el = tabsRef.current;
+    if (!el || e.pointerType !== "mouse" || e.button !== 0) return;
+    suppressTabClickRef.current = false;
+    tabsDragRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      startScroll: el.scrollLeft,
+      dragging: false,
+    };
+  };
+
+  const moveTabDrag = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const el = tabsRef.current;
+    const drag = tabsDragRef.current;
+    if (!el || !drag || drag.pointerId !== e.pointerId) return;
+    if ((e.buttons & 1) === 0) {
+      tabsDragRef.current = null;
+      el.classList.remove("is-dragging");
+      return;
+    }
+    const dx = e.clientX - drag.startX;
+    const dy = e.clientY - drag.startY;
+    if (!drag.dragging) {
+      if (Math.hypot(dx, dy) < TAB_DRAG_THRESHOLD) return;
+      drag.dragging = true;
+      suppressTabClickRef.current = true;
+      el.classList.add("is-dragging");
+      try { el.setPointerCapture(e.pointerId); } catch { /* pointer already released */ }
+    }
+    el.scrollLeft = drag.startScroll - dx;
+    e.preventDefault();
+  };
+
+  const finishTabDrag = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const el = tabsRef.current;
+    const drag = tabsDragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    tabsDragRef.current = null;
+    el?.classList.remove("is-dragging");
+    if (drag.dragging) {
+      try { el?.releasePointerCapture(e.pointerId); } catch { /* pointer already released */ }
+      window.setTimeout(() => { suppressTabClickRef.current = false; }, 0);
+    } else {
+      suppressTabClickRef.current = false;
+    }
+  };
+
+  const abortTabDrag = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = tabsDragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    tabsDragRef.current = null;
+    tabsRef.current?.classList.remove("is-dragging");
+    suppressTabClickRef.current = false;
+  };
+
+  const blockTabClickAfterDrag = (e: ReactMouseEvent<HTMLDivElement>) => {
+    if (!suppressTabClickRef.current) return;
+    e.preventDefault();
+    e.stopPropagation();
+    suppressTabClickRef.current = false;
+  };
+
   const numLayer = project.layers.findIndex((l) => l.id === layer.id) + 1;
   const limits = {
     cap: maxFrequencyHz(loaded.sampleRate),
@@ -108,7 +236,21 @@ export function Inspector({
     <aside className="inspector" aria-label={t("Project inspector")}>
       <div className="inspector-scroll">
         <div className="layer-tabs-row">
-          <div className="layer-tabs" role="group" aria-label={t("Content layers")}>
+          <div
+            className="layer-tabs"
+            role="group"
+            aria-label={t("Content layers")}
+            ref={tabsRef}
+            onPointerDown={startTabDrag}
+            onPointerMove={moveTabDrag}
+            onPointerUp={finishTabDrag}
+            onPointerCancel={abortTabDrag}
+            onLostPointerCapture={abortTabDrag}
+            onPointerLeave={() => {
+              if (tabsDragRef.current && !tabsDragRef.current.dragging) tabsDragRef.current = null;
+            }}
+            onClickCapture={blockTabClickAfterDrag}
+          >
             {project.layers.map((l, i) => {
               const selected = l.id === layer.id;
               return (
@@ -127,11 +269,12 @@ export function Inspector({
             })}
           </div>
           <div className="layer-tab-actions">
-            <IconButton icon="plus" label={t("Add layer")} onClick={onAddLayer} disabled={project.layers.length >= 5} />
+            <IconButton icon="plus" label={t("Add layer")} onClick={onAddLayer} />
+            <IconButton icon="copy" label={t("Duplicate layer")} onClick={onDuplicateLayer} />
             <IconButton icon="trash" label={t("Remove active layer")} onClick={() => onRemoveLayer(layer.id)} disabled={project.layers.length <= 1} />
           </div>
         </div>
-        <p className="layer-count-hint">{t("Layers: {count} of 5. Each layer can be moved and resized independently.", { count: project.layers.length })}</p>
+        <p className="layer-count-hint">{t("Layers: {count}. Each layer can be moved and resized independently.", { count: project.layers.length })}</p>
 
         {meta && meta.warnings.length > 0 && (
           <div className="inspector-warnings" role="status">
@@ -260,7 +403,7 @@ export function Inspector({
                     value={layer.text}
                     onChange={(e) => update({ text: e.target.value }, `${KEYLESS_CHANGE}:${layer.id}:text`)}
                   />
-                  <p className="hint">{t("A line break creates a second line on the spectrogram. Built-in fonts support Latin and Cyrillic.")}</p>
+                  <p className="hint">{t("A line break creates a second line on the spectrogram. Built-in fonts support basic and extended Latin and Cyrillic.")}</p>
                 </div>
                 <SelectField
                   label={t("Font")}
@@ -270,13 +413,13 @@ export function Inspector({
                 >
                   <optgroup label={t("Built-in fonts")}>
                     {fontsBuiltin.length === 0 && <option value={layer.fontId}>{t("Loading fonts…")}</option>}
-                    {fontsBuiltin.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+                    {fontsBuiltin.map((f) => <option key={f.id} value={f.id}>{f.name}{fontSupportLabel(f, t)}</option>)}
                   </optgroup>
                   {fontsSystem.length > 0 && (
                     <optgroup label={t("System fonts ({count})", { count: fontsSystem.length })}>
                       {fontsSystem.map((f) => (
                         <option key={f.id} value={f.id}>
-                          {f.name}{f.supportsCyrillic ? t(" · Cyrillic") : t(" · Latin only")}
+                          {f.name}{fontSupportLabel(f, t)}
                         </option>
                       ))}
                     </optgroup>
@@ -286,7 +429,7 @@ export function Inspector({
                 {glyphWarning.length > 0 && (
                   <div className="inline-warning" role="alert">
                     <Icon name="warning" size={15} />
-                    <span>{t("The font lacks glyphs: {glyphs}. Choose a font with Cyrillic support or remove these characters.", { glyphs: glyphWarning.join(" ") })}</span>
+                    <span>{t("The font lacks glyphs: {glyphs}. Choose a font that supports these characters or remove them.", { glyphs: glyphWarning.join(" ") })}</span>
                   </div>
                 )}
                 <div className="slider-stack compact">

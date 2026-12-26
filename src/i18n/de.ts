@@ -28,8 +28,6 @@ export const ui = {
   "Then insert an image into the layer.": "Fügen Sie dann ein Bild in die Ebene ein.",
   "Image loaded": "Bild geladen",
   "Proportions are fitted to the linear scale.": "Die Proportionen werden an die lineare Skala angepasst.",
-  "All five layers are in use": "Alle fünf Ebenen sind belegt",
-  "Select a layer of type Image or remove another layer.": "Wählen Sie eine Ebene vom Typ Bild oder entfernen Sie eine andere Ebene.",
   "Image added as a new layer": "Bild als neue Ebene hinzugefügt",
   "Proportions are fitted automatically.": "Die Proportionen werden automatisch angepasst.",
   "Could not select image": "Bild konnte nicht ausgewählt werden",
@@ -233,8 +231,9 @@ export const ui = {
   "Content layers": "Inhaltsebenen",
   "Layer {number}: {kind}": "Ebene {number}: {kind}",
   "Add layer": "Ebene hinzufügen",
+  "Duplicate layer": "Ebene duplizieren",
   "Remove active layer": "Aktive Ebene entfernen",
-  "Layers: {count} of 5. Each layer can be moved and resized independently.": "Ebenen: {count} von 5. Jede Ebene lässt sich einzeln verschieben und skalieren.",
+  "Layers: {count}. Each layer can be moved and resized independently.": "Ebenen: {count}. Jede Ebene lässt sich einzeln verschieben und skalieren.",
   "More warnings: {count}": "Weitere Warnungen: {count}",
   "Placement": "Platzierung",
   "Min frequency, Hz": "Min. Frequenz, Hz",
@@ -261,16 +260,20 @@ export const ui = {
   "Brush": "Pinsel",
   "Caption": "Beschriftung",
   "Enter text. Multiple lines are supported…": "Text eingeben. Mehrere Zeilen sind möglich…",
-  "A line break creates a second line on the spectrogram. Built-in fonts support Latin and Cyrillic.": "Ein Zeilenumbruch erzeugt eine zweite Zeile im Spektrogramm. Die eingebauten Schriften unterstützen Latein und Kyrillisch.",
+  "A line break creates a second line on the spectrogram. Built-in fonts support basic and extended Latin and Cyrillic.": "Ein Zeilenumbruch erzeugt eine zweite Zeile im Spektrogramm. Die eingebauten Schriften unterstützen Basis- und erweitertes Latein sowie Kyrillisch.",
   "Font": "Schriftart",
   "Russo One and Play Bold give the densest strokes. Installed system fonts appear in the shared list.": "Russo One und Play Bold liefern die dichtesten Striche. Installierte Systemschriften stehen in der gemeinsamen Liste zur Verfügung.",
   "Built-in fonts": "Eingebaute Schriften",
   "Loading fonts…": "Schriften werden geladen…",
   "System fonts ({count})": "Systemschriften ({count})",
+  " · Cyrillic + extended Latin": " · Kyrillisch + erweitertes Latein",
+  " · Cyrillic + Latin": " · Kyrillisch + Latein",
+  " · Extended Latin (DE/ES)": " · erweitertes Latein (DE/ES)",
+  " · Basic Latin": " · Basis-Latein",
   " · Cyrillic": " · Kyrillisch",
-  " · Latin only": " · nur Latein",
+  " · Limited glyphs": " · eingeschränkte Glyphen",
   "Scanning system fonts…": "Systemschriften werden durchsucht…",
-  "The font lacks glyphs: {glyphs}. Choose a font with Cyrillic support or remove these characters.": "Der Schriftart fehlen Glyphen: {glyphs}. Wählen Sie eine Schriftart mit Kyrillisch-Unterstützung oder entfernen Sie diese Zeichen.",
+  "The font lacks glyphs: {glyphs}. Choose a font that supports these characters or remove them.": "Der Schriftart fehlen Glyphen: {glyphs}. Wählen Sie eine Schriftart, die diese Zeichen unterstützt, oder entfernen Sie sie.",
   "Font size": "Schriftgröße",
   "Tracking": "Laufweite",
   "Line height": "Zeilenhöhe",
@@ -654,7 +657,8 @@ export const help: HelpDictionary = {
       {
         "kind": "ul",
         "items": [
-          "Bis zu fünf Ebenen. Wählen Sie eine über eine Registerkarte im Inspektor oder durch Klick auf ihren Rahmen im Spektrogramm. Die Plus- und Papierkorb-Schaltflächen fügen Ebenen hinzu und entfernen sie; die letzte Ebene kann nicht entfernt werden.",
+          "Die Anzahl der Ebenen ist nicht begrenzt. Wählen Sie eine über eine Registerkarte im Inspektor oder durch Klick auf ihren Rahmen im Spektrogramm. Die Plus-Schaltfläche fügt eine Ebene hinzu, die Duplizieren-Schaltfläche kopiert die aktive Ebene mit allen Einstellungen und verschiebt die Kopie auf 0,5 s später oder direkt hinter das Original, wenn im Titel kein Platz ist. Die Papierkorb-Schaltfläche entfernt die aktive Ebene; die letzte Ebene kann nicht entfernt werden.",
+          "Die Ebenen-Registerkarten lassen sich horizontal scrollen. Ziehen Sie die Leiste mit der linken Maustaste oder verwenden Sie das Mausrad darüber; ein Klick ohne Bewegung wählt eine Registerkarte, eine Bewegung von mehr als einigen Pixeln scrollt die Leiste. Die aktive Registerkarte wird automatisch sichtbar gemacht, und die Schaltflächen zum Hinzufügen, Duplizieren und Entfernen bleiben rechts fixiert.",
           "Platzierung legt minimale und maximale Frequenz, Startzeit und Dauer fest. Der Rahmen lässt sich ziehen, über die acht Griffe skalieren oder mit Zahlenfeldern verschieben.",
           "Auto-Proportionen passt die Ebenendauer an die Proportionen der Zeichnung auf der linearen Frequenzskala an.",
           "Ein erneuter Klick auf die aktive Modus-Schaltfläche wählt None: Rahmen und Signal verschwinden, die Ebene bleibt aber im Projekt. Die Wahl eines Modus holt sie zurück.",
@@ -671,8 +675,8 @@ export const help: HelpDictionary = {
       {
         "kind": "ul",
         "items": [
-          "Das Feld Beschriftung ist mehrzeilig. Jeder Zeilenumbruch erzeugt eine neue Signalzeile. Eingebaute Schriften unterstützen Latein und Kyrillisch.",
-          "Schriften: eingebaute Russo One, Play Bold und Play sowie installierte Systemschriften. Prüfen Sie fehlende Glyphen vor dem Export im Inspektor.",
+          "Das Feld Beschriftung ist mehrzeilig. Jeder Zeilenumbruch erzeugt eine neue Signalzeile. Eingebaute Schriften unterstützen Basis- und erweitertes Latein sowie Kyrillisch.",
+          "Schriften: eingebaute Russo One, Play Bold und Play sowie installierte Systemschriften. Die Schriftliste kennzeichnet Basis-Latein, erweitertes Latein (deutsche und spanische Diakritika), Kyrillisch und deren Kombinationen. Prüfen Sie fehlende Glyphen vor dem Export im Inspektor.",
           "Schriftgröße 36–220 px; Laufweite -4 bis 24 px; Zeilenhöhe 0,85–1,6; Kontur 0–6 px."
         ]
       },
@@ -683,7 +687,7 @@ export const help: HelpDictionary = {
       {
         "kind": "ul",
         "items": [
-          "Formate PNG, JPG und WEBP; laden mit Datei wählen oder einfügen mit Ctrl+V. Ist die aktive Ebene kein Bild, wird eine neue Ebene erstellt, solange ein Platz frei ist.",
+          "Formate PNG, JPG und WEBP; laden mit Datei wählen oder einfügen mit Ctrl+V. Ist die aktive Ebene kein Bild, wird eine neue Ebene erstellt; die Anzahl der Ebenen ist nicht begrenzt.",
           "Bilder werden in Graustufen umgewandelt. Helle Pixel erzeugen Signal, dunkle Pixel Stille. Invertieren, Helligkeit, Kontrast und Gamma sind einstellbar.",
           "Ein Bild, das nach der Verarbeitung vollständig schwarz ist, gilt als leer."
         ]
@@ -798,7 +802,7 @@ export const help: HelpDictionary = {
       {
         "kind": "ul",
         "items": [
-          "Das Mausrad über der Zeichenfläche zoomt die Zeit um den Cursor. Ctrl, Alt oder ⌘ mit dem Rad zoomen die Frequenzen.",
+          "Das Mausrad über der Zeichenfläche zoomt die Zeit um den Cursor, auch mit gedrücktem Shift. Ctrl, Alt oder ⌘ mit dem Rad zoomen die Frequenzen.",
           "Beim Zeitzoom erscheint unter der Zeitskala ein horizontaler Scrollbalken, beim Frequenzzoom rechts ein vertikaler. Ziehen Sie den Regler oder klicken Sie in die Spur.",
           "Die Zoomgruppe s steuert den Zeitzoom, die Gruppe Hz den Frequenzzoom. Die Schaltfläche Fit setzt beide zurück.",
           "←/→ verschieben die Zeit, ↑/↓ die Frequenzen in einer gezoomten Ansicht. Shift bewegt schneller.",
@@ -826,7 +830,7 @@ export const help: HelpDictionary = {
       {
         "kind": "ul",
         "items": [
-          "Die Schaltfläche PNG-Schnappschuss in der oberen Leiste speichert das aktuelle Spektrogramm als sauberes PNG mit Frequenz- und Zeitraster und Achsenbeschriftungen, ohne Ebenenrahmen, Cursor oder andere UI-Überlagerungen.",
+          "Die Schaltfläche PNG-Schnappschuss in der oberen Leiste speichert das gerenderte Spektrogramm als sauberes PNG mit Frequenz- und Zeitraster und Achsenbeschriftungen, ohne Ebenenrahmen, Cursor oder andere UI-Überlagerungen. Bei aktivem Vorher/Nachher-Modus werden Trennlinie und Beschriftungen übernommen.",
           "Der vorgeschlagene Name ist <track>_spectrogram.png, wobei der Titelstamm vom aktuellen Träger stammt. Das PNG wird in doppelter Canvas-Auflösung gerendert."
         ]
       },
@@ -922,7 +926,7 @@ export const help: HelpDictionary = {
           },
           {
             "action": "Zeitzoom",
-            "keys": "Mausrad über der Zeichenfläche"
+            "keys": "Mausrad oder Shift + Mausrad über der Zeichenfläche"
           },
           {
             "action": "Frequenzzoom",
@@ -943,6 +947,10 @@ export const help: HelpDictionary = {
           {
             "action": "Präzise ziehen",
             "keys": "Shift + Ebenenrahmen, Regler, Zahlenfelder"
+          },
+          {
+            "action": "Ebenen-Registerkarten scrollen",
+            "keys": "Die Registerkartenleiste horizontal ziehen oder das Mausrad darüber verwenden"
           },
           {
             "action": "Gerade Pinsellinie",

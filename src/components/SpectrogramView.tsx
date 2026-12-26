@@ -471,7 +471,11 @@ export function SpectrogramView({
   const spaceConsumedRef = useRef(false);
   const strokeNonceRef = useRef(0);
   const drawOverlayRef = useRef<() => void>(() => undefined);
+  const drawGlRef = useRef<() => void>(() => undefined);
   const wheelRef = useRef<(e: WheelEvent) => void>(() => undefined);
+  const pointerIdRef = useRef<number | null>(null);
+  const wheelModifiersRef = useRef(0);
+  const redrawFrameRef = useRef(0);
   const payloadBoxes = useMemo(
     () => project.layers.map((layer, index) => ({ layer, index })),
     [project.layers],
@@ -522,6 +526,28 @@ export function SpectrogramView({
     const within = clamp(1 - (y - g.plotY) / g.plotH, 0, 1);
     return normToFreq(g.freqLo + within * (g.freqHi - g.freqLo), g.freqScale, g.nyq);
   }, [geometry]);
+
+  const scheduleRedraw = useCallback(() => {
+    if (redrawFrameRef.current) return;
+    redrawFrameRef.current = requestAnimationFrame(() => {
+      redrawFrameRef.current = 0;
+      drawGlRef.current();
+      drawOverlayRef.current();
+    });
+  }, []);
+
+  const cancelActivePointer = useCallback(() => {
+    dragRef.current = null;
+    brushRef.current = null;
+    const pointerId = pointerIdRef.current;
+    pointerIdRef.current = null;
+    if (pointerId !== null) {
+      try { overlayRef.current?.releasePointerCapture(pointerId); } catch { /* pointer already released */ }
+    }
+    if (overlayRef.current) overlayRef.current.style.cursor = "default";
+    setCursor(null);
+    scheduleRedraw();
+  }, [scheduleRedraw]);
 
   // ResizeObserver: синхронизирует канвасы с CSS-размером сцены.
   useEffect(() => {
@@ -638,6 +664,8 @@ export function SpectrogramView({
     gl.drawArrays(gl.TRIANGLES, 0, 6);
     gl.bindVertexArray(null);
   }, [renderData, display.palette, display.dbFloor, display.dbCeil, display.freqScale, display.split, display.splitPos, viewStart, viewEnd, geometry]);
+
+  drawGlRef.current = drawGl;
 
   useEffect(() => {
     drawGl();
@@ -826,12 +854,14 @@ export function SpectrogramView({
 
   const onPointerDown = (e: ReactPointerEvent<HTMLCanvasElement>) => {
     if (glError) return;
+    if (pointerIdRef.current !== null) return;
     const { x, y } = localPoint(e);
     const g = geometry;
     const inPlot = x >= g.plotX && x <= g.plotX + g.plotW && y >= g.plotY && y <= g.plotY + g.plotH;
     const onTimeRuler = y > g.plotY + g.plotH && y <= size.h && x >= g.plotX && x <= g.plotX + g.plotW;
     const canvas = overlayRef.current;
     const capture = () => {
+      pointerIdRef.current = e.pointerId;
       try { canvas?.setPointerCapture(e.pointerId); } catch { /* указатель уже отпущен */ }
     };
     e.preventDefault();
@@ -1025,55 +1055,88 @@ export function SpectrogramView({
   };
 
   const endDrag = (e: ReactPointerEvent<HTMLCanvasElement>) => {
+    if (pointerIdRef.current !== null && pointerIdRef.current !== e.pointerId) return;
     if (brushRef.current) {
       const stroke = brushRef.current;
       const { x, y } = localPoint(e);
       extendBrushStroke(stroke, x, y, geometry, e.shiftKey);
       brushRef.current = null;
+      pointerIdRef.current = null;
       try { overlayRef.current?.releasePointerCapture(e.pointerId); } catch { /* уже отпущен */ }
       if (overlayRef.current) overlayRef.current.style.cursor = spaceHeldRef.current ? "grab" : "default";
       updateCursor(x, y, geometry);
       return;
     }
-    if (!dragRef.current) return;
+    if (!dragRef.current) {
+      pointerIdRef.current = null;
+      return;
+    }
     dragRef.current = null;
+    pointerIdRef.current = null;
     try { overlayRef.current?.releasePointerCapture(e.pointerId); } catch { /* уже отпущен */ }
     if (overlayRef.current) overlayRef.current.style.cursor = "default";
     const { x, y } = localPoint(e);
     updateCursor(x, y, geometry);
   };
 
-  // Колесо мыши: зум по времени вокруг позиции курсора. Панорамирование: правая/средняя кнопка или Alt+перетаскивание.
+  // Wheel zoom: time by default, frequency with Ctrl/Meta/Alt. Shift+wheel arrives as deltaX on WebView2.
   wheelRef.current = (e: WheelEvent) => {
+    e.preventDefault();
     const canvas = overlayRef.current;
     if (!canvas) return;
+    const modifiers = (e.shiftKey ? 1 : 0) | (e.altKey ? 2 : 0) | (e.ctrlKey || e.metaKey ? 4 : 0);
+    if (modifiers !== wheelModifiersRef.current) {
+      wheelModifiersRef.current = modifiers;
+      if (pointerIdRef.current === null) {
+        dragRef.current = null;
+        brushRef.current = null;
+        if (canvas) canvas.style.cursor = "default";
+        setCursor(null);
+      }
+    }
     const rect = canvas.getBoundingClientRect();
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
     const g = geometry;
-    if (x < g.plotX || x > g.plotX + g.plotW || y < g.plotY || y > g.plotY + g.plotH) return;
-    e.preventDefault();
-    if (brushRef.current || dragRef.current) return;
+    if (x < g.plotX || x > g.plotX + g.plotW || y < g.plotY || y > g.plotY + g.plotH) {
+      scheduleRedraw();
+      return;
+    }
+    if (brushRef.current || dragRef.current) {
+      scheduleRedraw();
+      return;
+    }
+    const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? Math.max(1, window.innerHeight) : 1;
+    const dominant = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+    const delta = clamp(dominant * unit, -240, 240);
+    if (delta === 0) {
+      scheduleRedraw();
+      return;
+    }
     if (e.ctrlKey || e.metaKey || e.altKey) {
       const span = g.freqHi - g.freqLo;
-      const factor = Math.exp(clamp(e.deltaY, -240, 240) * 0.0018);
+      const factor = Math.exp(delta * 0.0018);
       const nextSpan = clamp(span * factor, 0.025, 1);
-      if (Math.abs(nextSpan - span) < 1e-5) return;
-      const yFrac = clamp((g.plotY + g.plotH - y) / g.plotH, 0, 1);
-      const anchor = g.freqLo + yFrac * span;
-      const nlo = nextSpan >= 0.9995 ? 0 : clamp(anchor - yFrac * nextSpan, 0, 1 - nextSpan);
-      onFreqViewChange(nlo, nlo + nextSpan);
+      if (Math.abs(nextSpan - span) >= 1e-5) {
+        const yFrac = clamp((g.plotY + g.plotH - y) / g.plotH, 0, 1);
+        const anchor = g.freqLo + yFrac * span;
+        const nlo = nextSpan >= 0.9995 ? 0 : clamp(anchor - yFrac * nextSpan, 0, 1 - nextSpan);
+        onFreqViewChange(nlo, nlo + nextSpan);
+      }
+      scheduleRedraw();
       return;
     }
     const span = g.viewSpan;
     const minSpan = Math.max(0.012, Math.min(0.25, 0.8 / Math.max(0.5, g.duration)));
-    const factor = Math.exp(clamp(e.deltaY, -240, 240) * 0.0018);
+    const factor = Math.exp(delta * 0.0018);
     const nextSpan = clamp(span * factor, minSpan, 1);
-    if (Math.abs(nextSpan - span) < 1e-5) return;
-    const anchorFrac = (x - g.plotX) / g.plotW;
-    const anchor = g.viewStart + anchorFrac * span;
-    const ns = nextSpan >= 0.9995 ? 0 : clamp(anchor - anchorFrac * nextSpan, 0, 1 - nextSpan);
-    onViewChange(ns, ns + nextSpan);
+    if (Math.abs(nextSpan - span) >= 1e-5) {
+      const anchorFrac = (x - g.plotX) / g.plotW;
+      const anchor = g.viewStart + anchorFrac * span;
+      const ns = nextSpan >= 0.9995 ? 0 : clamp(anchor - anchorFrac * nextSpan, 0, 1 - nextSpan);
+      onViewChange(ns, ns + nextSpan);
+    }
+    scheduleRedraw();
   };
 
   useEffect(() => {
@@ -1082,6 +1145,13 @@ export function SpectrogramView({
     const handler = (e: WheelEvent) => wheelRef.current(e);
     canvas.addEventListener("wheel", handler, { passive: false });
     return () => canvas.removeEventListener("wheel", handler);
+  }, []);
+
+  useEffect(() => () => {
+    if (redrawFrameRef.current) {
+      cancelAnimationFrame(redrawFrameRef.current);
+      redrawFrameRef.current = 0;
+    }
   }, []);
 
   // Space: короткое нажатие переключает воспроизведение, удержание включает панораму.
@@ -1151,6 +1221,8 @@ export function SpectrogramView({
     const reset = () => {
       spaceHeldRef.current = false;
       spaceConsumedRef.current = false;
+      wheelModifiersRef.current = 0;
+      cancelActivePointer();
     };
     window.addEventListener("keydown", onKeyDown, true);
     window.addEventListener("keyup", onKeyUp, true);
@@ -1160,7 +1232,7 @@ export function SpectrogramView({
       window.removeEventListener("keyup", onKeyUp, true);
       window.removeEventListener("blur", reset);
     };
-  }, []);
+  }, [cancelActivePointer]);
 
   const drawOverlay = useCallback(() => {
     const canvas = overlayRef.current;
@@ -1488,6 +1560,9 @@ export function SpectrogramView({
   const captureSnapshot = useCallback((): string | null => {
     const glCanvas = glCanvasRef.current;
     if (!glCanvas || !renderData || size.w <= 0 || size.h <= 0) return null;
+    const glState = glRef.current;
+    if (!glState || glState.gl.isContextLost()) return null;
+    drawGlRef.current();
     const output = document.createElement("canvas");
     const scale = 2;
     output.width = Math.max(1, Math.round(size.w * scale));
@@ -1673,7 +1748,12 @@ export function SpectrogramView({
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={endDrag}
-        onPointerCancel={endDrag}
+        onPointerCancel={(e) => {
+          if (pointerIdRef.current === e.pointerId) cancelActivePointer();
+        }}
+        onLostPointerCapture={(e) => {
+          if (pointerIdRef.current === e.pointerId) cancelActivePointer();
+        }}
         onPointerLeave={() => {
           if (!dragRef.current) setCursor(null);
         }}

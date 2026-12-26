@@ -156,7 +156,7 @@ export function TopBar({
           <Icon name="help" size={16} />
           <span>{t("Help")}</span>
         </button>
-        <button type="button" className="btn btn-secondary snapshot-btn" onClick={onSnapshot} disabled={!loaded || !meta || snapshotBusy} title={t("PNG snapshot")} aria-label={t("PNG snapshot")}>
+        <button type="button" className="btn btn-secondary snapshot-btn" onClick={onSnapshot} disabled={!loaded || !meta || snapshotBusy || rendering} title={t("PNG snapshot")} aria-label={t("PNG snapshot")}>
           <Icon name="camera" size={16} />
           <span>{t("PNG snapshot")}</span>
         </button>

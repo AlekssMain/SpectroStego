@@ -335,5 +335,9 @@ pub struct FontInfo {
     pub name: String,
     pub source: String,
     pub supports_cyrillic: bool,
+    #[serde(default)]
+    pub supports_basic_latin: bool,
+    #[serde(default)]
+    pub supports_extended_latin: bool,
     pub path: Option<String>,
 }

@@ -122,7 +122,7 @@ function sanitizeProject(raw: unknown, loaded: LoadedAudio | null): Project {
     spectralCarve: Boolean(rawFilters.spectralCarve),
   };
   const durationBase = loaded ? effectiveDuration(loaded, filters) : 12;
-  const rawLayers = Array.isArray(r.layers) && r.layers.length > 0 ? r.layers.slice(0, 5) : [makeLayer(1, base.sampleRate, base.durationSec)];
+  const rawLayers = Array.isArray(r.layers) && r.layers.length > 0 ? r.layers : [makeLayer(1, base.sampleRate, base.durationSec)];
   const layers: Layer[] = rawLayers.map((rawLayer, index) => {
     const l = (rawLayer && typeof rawLayer === "object" ? rawLayer : {}) as Partial<Layer>;
     const seed = makeLayer(Number(l.id) || index + 1, base.sampleRate, base.durationSec);
@@ -426,13 +426,13 @@ export default function App() {
     setSnapshotBusy(true);
     try {
       const stem = sourceStem(base.path, sourceStem(base.name, "spectro"));
-      const target = await api.chooseSnapshotPath(`${stem}_spectrogram.png`);
-      if (!target) return;
       const dataUrl = snapshotRef.current?.();
       if (!dataUrl) {
         addToast({ tone: "warning", title: t("Spectrogram is not ready yet"), detail: t("Wait for the chart to update and try again.") });
         return;
       }
+      const target = await api.chooseSnapshotPath(`${stem}_spectrogram.png`);
+      if (!target) return;
       await api.savePngSnapshot(target, dataUrl);
       addToast({ tone: "success", title: t("PNG snapshot saved"), detail: sourceStem(target, `${stem}_spectrogram.png`) });
     } catch (error) {
@@ -457,10 +457,6 @@ export default function App() {
         return draft;
       });
       addToast({ tone: "info", title: t("Image loaded"), detail: t("Proportions are fitted to the linear scale.") });
-      return;
-    }
-    if (projectRef.current.layers.length >= 5) {
-      addToast({ tone: "warning", title: t("All five layers are in use"), detail: t("Select a layer of type Image or remove another layer.") });
       return;
     }
     const dur = effectiveDuration(base, projectRef.current.filters);
@@ -546,7 +542,6 @@ export default function App() {
     const active = activeLayerRef.current;
     const base = loadedRef.current;
     if (!base || !active) return;
-    if (projectRef.current.layers.length >= 5) return;
     const dur = effectiveDuration(base, projectRef.current.filters);
     const id = Math.max(0, ...projectRef.current.layers.map((l) => l.id)) + 1;
     const layer = makeLayer(id, base.sampleRate, dur, "text");
@@ -572,6 +567,34 @@ export default function App() {
       return draft;
     });
     if (next) setSelectedLayerId(next.id);
+  }, [history.commit]);
+
+  const duplicateLayer = useCallback(() => {
+    const active = activeLayerRef.current;
+    const base = loadedRef.current;
+    if (!active || !base) return;
+    const dur = effectiveDuration(base, projectRef.current.filters);
+    const id = Math.max(0, ...projectRef.current.layers.map((l) => l.id)) + 1;
+    const latestStart = Math.max(0, dur - active.durationSec);
+    const shifted = active.startSec + 0.5;
+    const after = active.startSec + active.durationSec;
+    const startSec = shifted <= latestStart + 1e-4
+      ? shifted
+      : after <= latestStart + 1e-4
+        ? after
+        : latestStart;
+    const copy: Layer = {
+      ...active,
+      id,
+      startSec: roundTo(clamp(startSec, 0, latestStart), 0.001),
+    };
+    history.commit((draft) => {
+      const sourceIndex = draft.layers.findIndex((l) => l.id === active.id);
+      if (sourceIndex < 0) draft.layers.push(copy);
+      else draft.layers.splice(sourceIndex + 1, 0, copy);
+      return draft;
+    });
+    setSelectedLayerId(id);
   }, [history.commit]);
 
   const changeKind = useCallback((id: number, kind: Layer["kind"]) => {
@@ -634,6 +657,23 @@ export default function App() {
   useEffect(() => {
     document.title = t("SpectroStego · spectral steganography");
   }, [t]);
+
+  useEffect(() => {
+    const blockWheelZoom = (e: WheelEvent) => {
+      if (e.ctrlKey || e.metaKey) e.preventDefault();
+    };
+    const blockKeyZoom = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && ["0", "-", "_", "=", "+"].includes(e.key)) {
+        e.preventDefault();
+      }
+    };
+    window.addEventListener("wheel", blockWheelZoom, { passive: false, capture: true });
+    window.addEventListener("keydown", blockKeyZoom, true);
+    return () => {
+      window.removeEventListener("wheel", blockWheelZoom, { capture: true });
+      window.removeEventListener("keydown", blockKeyZoom, true);
+    };
+  }, []);
 
   // Первичная загрузка шрифтов.
   useEffect(() => {
@@ -1125,6 +1165,7 @@ export default function App() {
         clipDuration={clipDuration}
         onSelectLayer={setSelectedLayerId}
         onAddLayer={addLayer}
+        onDuplicateLayer={duplicateLayer}
         onRemoveLayer={removeLayer}
         onUpdateLayer={updateLayer}
         onChangeKind={changeKind}

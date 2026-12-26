@@ -11,6 +11,8 @@ use crate::export::{self, CodecPreview};
 use crate::model::*;
 use crate::payload;
 
+const LAYER_CACHE_CAPACITY: usize = 32;
+
 struct Carrier {
     buffer: AudioBuffer,
     uid: u64,
@@ -190,15 +192,26 @@ impl Engine {
         let clip_duration = (trim_end - trim_start).max(0.05);
         let mut carve_regions: Vec<CarveRegion> = Vec::new();
         if project.filters.spectral_carve {
-            for layer in project.layers.iter().take(5) {
+            let frequency_limit = (carrier.buffer.sample_rate as f32 * 0.5 - 500.0).max(70.0);
+            for layer in &project.layers {
                 if layer.muted || matches!(layer.kind, PayloadKind::None) || payload::is_empty_content(layer) {
                     continue;
                 }
-                let s = layer.start_sec.clamp(0.0, clip_duration);
-                let e = (layer.start_sec + layer.duration_sec).clamp(s + 0.02, clip_duration);
-                let min_hz = layer.min_hz.clamp(20.0, carrier.buffer.sample_rate as f32 * 0.5 - 500.0);
-                let max_hz = layer.max_hz.clamp(min_hz + 50.0, carrier.buffer.sample_rate as f32 * 0.5 - 500.0);
-                carve_regions.push(CarveRegion { start_sec: s, end_sec: e, min_hz, max_hz });
+                if !layer.start_sec.is_finite()
+                    || !layer.duration_sec.is_finite()
+                    || !layer.min_hz.is_finite()
+                    || !layer.max_hz.is_finite()
+                {
+                    continue;
+                }
+                let start = layer.start_sec.clamp(0.0, clip_duration);
+                let end = (layer.start_sec + layer.duration_sec).clamp(start, clip_duration);
+                if end - start < 0.02 {
+                    continue;
+                }
+                let min_hz = layer.min_hz.clamp(20.0, frequency_limit - 50.0);
+                let max_hz = layer.max_hz.clamp(min_hz + 50.0, frequency_limit);
+                carve_regions.push(CarveRegion { start_sec: start, end_sec: end, min_hz, max_hz });
             }
         }
         let key = serde_json::to_string(&(
@@ -285,10 +298,10 @@ impl Engine {
         serde_json::to_string(&k).unwrap_or_default()
     }
 
-    fn touch_lru(&mut self, key: &str) {
+    fn touch_lru(&mut self, key: &str, min_capacity: usize) {
         self.layer_lru.retain(|k| k != key);
         self.layer_lru.push_back(key.to_string());
-        while self.layer_lru.len() > 12 {
+        while self.layer_lru.len() > LAYER_CACHE_CAPACITY.max(min_capacity) {
             if let Some(oldest) = self.layer_lru.pop_front() {
                 self.layer_cache.remove(&oldest);
             }
@@ -297,7 +310,8 @@ impl Engine {
 
     fn ensure_layers(&mut self, project: &Project, clip_duration: f32, sr: u32, cancel: &(dyn Fn() -> bool + Sync)) -> Result<LayerBuild> {
         let mut build = LayerBuild::default();
-        for (idx, layer) in project.layers.iter().take(5).enumerate() {
+        let min_capacity = project.layers.len();
+        for (idx, layer) in project.layers.iter().enumerate() {
             if cancel() {
                 bail!("cancelled");
             }
@@ -324,7 +338,7 @@ impl Engine {
             }
             let key = Self::layer_key(layer, project, sr);
             if self.layer_cache.contains_key(&key) {
-                self.touch_lru(&key);
+                self.touch_lru(&key, min_capacity);
                 if let Some(entry) = self.layer_cache.get(&key) {
                     build.keys.push((idx, Some(key.clone()), Some((entry.raster_width, entry.raster_height))));
                 }
@@ -364,7 +378,7 @@ impl Engine {
             let rw = raster.width as u32;
             let rh = raster.height as u32;
             self.layer_cache.insert(key.clone(), CachedLayer { samples, raster_width: rw, raster_height: rh });
-            self.touch_lru(&key);
+            self.touch_lru(&key, min_capacity);
             build.keys.push((idx, Some(key), Some((rw, rh))));
         }
         Ok(build)
@@ -980,6 +994,30 @@ mod tests {
         assert_eq!(spec.bits_per_sample, 24);
         assert_eq!(spec.channels, 2);
         assert!(inspect_tags(&wav_path).unwrap().is_empty());
+
+        let tagged_wav_path = dir.join("custom.wav");
+        let tagged_wav = engine
+            .export(
+                &project,
+                &ExportOptions {
+                    format: "wav".into(),
+                    bit_depth: 16,
+                    sample_rate: 44100,
+                    strip_metadata: true,
+                    tags: vec![
+                        TagEntry { key: "TITLE".into(), value: "Tagged carrier".into() },
+                        TagEntry { key: "COMMENT".into(), value: "second tag".into() },
+                    ],
+                    bypass_payload: false,
+                },
+                tagged_wav_path.to_str().unwrap(),
+                &|| false,
+            )
+            .unwrap();
+        assert_eq!(tagged_wav.tags_written.len(), 2);
+        let tags = inspect_tags(&tagged_wav_path).unwrap();
+        assert!(tags.iter().any(|tag| tag.contains("Tagged carrier")), "tags={tags:?}");
+        assert!(tags.iter().any(|tag| tag.contains("second tag")), "tags={tags:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1230,6 +1268,72 @@ mod tests {
         assert!(low14 < base_low * 0.02, "срез 14 кГц должен гасить 14.25 кГц: low14={low14}, base={base_low}");
         assert!(high14 < base_high * 0.01, "срез 14 кГц должен гасить 18.25 кГц: high14={high14}, base={base_high}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn large_layer_stacks_stay_cached_and_export_all_layers() {
+        let mut engine = demo_engine();
+        let count = LAYER_CACHE_CAPACITY + 4;
+        let mut project = demo_project();
+        project.layers = (0..count)
+            .map(|index| {
+                let mut layer = Layer::new_text((index + 1) as u32);
+                layer.text = format!("L{index}");
+                layer.font_size = 56.0;
+                layer.start_sec = 0.1 + index as f32 * 0.12;
+                layer.duration_sec = 0.2;
+                layer.min_hz = 5200.0;
+                layer.max_hz = 11200.0;
+                layer
+            })
+            .collect();
+
+        let first = decode_header(&engine.render(&request(project.clone(), false), &|| false, 60).unwrap());
+        assert_eq!(first.layer_rasters.len(), count);
+        assert_eq!(first.layer_readings.len(), count);
+        assert_eq!(engine.layer_cache.len(), count);
+        assert!(first.synth_ms > 0.0);
+
+        let mut moved = project.clone();
+        moved.layers[0].start_sec += 0.05;
+        moved.payload_gain_db = -24.0;
+        let second = decode_header(&engine.render(&request(moved, false), &|| false, 61).unwrap());
+        assert_eq!(second.synth_ms, 0.0);
+        assert_eq!(second.layer_readings.len(), count);
+        assert_eq!(engine.layer_cache.len(), count);
+
+        let dir = temp_dir("large_layer_export");
+        let path = dir.join("many_layers.wav");
+        let result = engine.export(&project, &wav_export(false), path.to_str().unwrap(), &|| false).unwrap();
+        assert_eq!(result.sample_rate, 44100);
+        assert_eq!(result.bit_depth, 16);
+        assert!(result.metadata_clean);
+        assert!(result.peak_db < 0.0);
+        assert_eq!(engine.layer_cache.len(), count);
+        assert!(inspect_tags(&path).unwrap().is_empty());
+        let decoded = audio::decode_audio(path.to_str().unwrap()).unwrap();
+        assert_eq!(decoded.sample_rate, 44100);
+        assert!((decoded.duration_sec() - 6.0).abs() < 0.08);
+        assert!(decoded.peak() < 0.95);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn spectral_carve_handles_boundary_layers_without_panicking() {
+        let mut engine = demo_engine();
+        let mut project = demo_project();
+        project.filters.spectral_carve = true;
+        project.layers[0].min_hz = 21550.0;
+        project.layers[0].max_hz = 21600.0;
+        let mut at_clip_end = Layer::new_text(2);
+        at_clip_end.start_sec = 6.0;
+        at_clip_end.duration_sec = 0.4;
+        project.layers.push(at_clip_end);
+
+        let binary = engine.render(&request(project, false), &|| false, 62).unwrap();
+        let meta = decode_header(&binary);
+        assert!(meta.warnings.iter().any(|warning| warning.contains("Слой 1")));
+        assert!(meta.warnings.iter().any(|warning| warning.contains("Слой 2")));
     }
 
     #[test]

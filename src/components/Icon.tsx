@@ -6,7 +6,7 @@ export type IconName =
   | "fit" | "close" | "chevron" | "warning" | "check" | "clipboard"
   | "image" | "text" | "qr" | "morse" | "headphones" | "bypass"
   | "lock" | "save" | "folder" | "reset" | "info" | "help" | "brush" | "eraser"
-  | "flipH" | "flipV" | "mute" | "wave" | "camera";
+  | "flipH" | "flipV" | "mute" | "wave" | "camera" | "copy";
 
 interface IconProps extends Omit<SVGProps<SVGSVGElement>, "name"> {
   name: IconName;
@@ -104,6 +104,8 @@ export function Icon({ name, size = 18, ...rest }: IconProps) {
       return <svg {...common}><path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 11v2" /></svg>;
     case "camera":
       return <svg {...common}><path d="M4 8.5h3l1.5-2h7l1.5 2h3v10H4Z" /><circle cx="12" cy="13.2" r="3.2" /></svg>;
+    case "copy":
+      return <svg {...common}><rect x="8" y="8" width="11" height="12" rx="1.8" /><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" /></svg>;
     default:
       return null;
   }

@@ -176,6 +176,8 @@ export interface FontInfo {
   name: string;
   source: "builtin" | "system" | string;
   supportsCyrillic: boolean;
+  supportsBasicLatin: boolean;
+  supportsExtendedLatin: boolean;
   path: string | null;
 }
 
