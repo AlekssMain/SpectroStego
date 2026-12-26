@@ -72,7 +72,7 @@ jobs:
           tagName: ${{ github.ref_name }}
           releaseName: SpectroStego ${{ github.ref_name }}
           releaseBody: "Automated build of SpectroStego ${{ github.ref_name }}. Windows: portable x64 executable. Linux: packages from Ubuntu 22.04. macOS: application and DMG for the listed architecture."
-          releaseDraft: true
+          releaseDraft: false
           prerelease: false
           includeUpdaterJson: false
           uploadPlainBinary: ${{ matrix.plainBinary }}

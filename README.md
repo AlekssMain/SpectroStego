@@ -17,7 +17,7 @@ The interface is built with React, TypeScript and Tailwind CSS. Audio decoding, 
 - **Brush:** brush and eraser, freehand, rectangle and ellipse; Shift constrains lines and shapes; adjustable size, edge hardness and stroke intensity.
 - **Fonts:** bundled Russo One, Play Bold and Play, plus installed TTF/OTF fonts. The font list reports basic Latin, extended Latin (German and Spanish diacritics), Cyrillic and their combinations.
 - **Spectrogram:** WebGL2 rendering, five palettes, linear and logarithmic frequency scales, selectable FFT size and window, a Before/After divider and a readability indicator with SNR and payload RMS.
-- **Navigation:** modifier-safe wheel zoom, scrollbars, keyboard scrolling, panning and Fit. Shift+wheel is handled as a horizontal wheel delta.
+- **Navigation:** wheel zoom, scrollbars, keyboard scrolling, panning and Fit. Shift+wheel uses horizontal deltas. WebView2 zoom hotkeys stay disabled; Windows suppresses standalone Alt so the native menu loop cannot steal focus, and Ctrl/Command + wheel restores focus with a synchronous redraw if needed.
 - **PNG snapshot:** saves the rendered spectrogram with frequency/time grids and axis labels at twice the canvas resolution, without layer frames, selection handles, cursor or other interactive overlays. When Before/After is active, its divider and labels are included.
 - **Export:** FLAC or WAV, 16 or 24 bits, 44.1 or 48 kHz, rubato resampling, soft limiting, metadata removal and user tags. The source file is protected from overwrite.
 - **Interface languages:** Russian, English, German and Spanish. The language switch updates the main window and an open Help window. The choice is stored in the local session.
@@ -206,7 +206,7 @@ cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets
 
 ## Release automation
 
-The workflow [.github/workflows/release.yml](.github/workflows/release.yml) runs on a `v*` tag. It builds the application in a matrix for Windows x64, Ubuntu 22.04 and both macOS architectures, runs the core tests, and uses `tauri-apps/tauri-action@v0` to attach the results to a draft GitHub release. The Windows job builds the unbundled portable executable; the other jobs build their normal Tauri packages.
+The workflow [.github/workflows/release.yml](.github/workflows/release.yml) runs on a `v*` tag. It builds the application in a matrix for Windows x64, Ubuntu 22.04 and both macOS architectures, runs the core tests, and uses `tauri-apps/tauri-action@v0` to attach the results to a GitHub release. The Windows job builds the unbundled portable executable; the other jobs build their normal Tauri packages.
 
 The workflow derives `--remap-path-prefix` flags for the workspace, user home, Cargo home, rustup home and temporary directory through [scripts/set-remap-env.mjs](scripts/set-remap-env.mjs) before compiling. The flags are applied through Cargo's build environment so that build outputs do not embed machine-specific paths. The Windows release build script applies the same mapping through Cargo's encoded `CARGO_ENCODED_RUSTFLAGS` variable.
 
@@ -225,7 +225,7 @@ SpectroStego/
   demo/                   demo audio and reference assets
   shots/final/            application screenshots
   scripts/                release build and path-remapping helpers
-  .github/workflows/      tagged release build and draft release creation
+  .github/workflows/      tagged release build and GitHub release creation
   DESIGN.md               visual and interaction notes
   LICENSE                 MIT license
 ```

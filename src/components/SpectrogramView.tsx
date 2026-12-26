@@ -1084,6 +1084,11 @@ export function SpectrogramView({
     e.preventDefault();
     const canvas = overlayRef.current;
     if (!canvas) return;
+    if ((e.ctrlKey || e.metaKey) && !document.hasFocus()) {
+      window.focus();
+      drawGlRef.current();
+      drawOverlayRef.current();
+    }
     const modifiers = (e.shiftKey ? 1 : 0) | (e.altKey ? 2 : 0) | (e.ctrlKey || e.metaKey ? 4 : 0);
     if (modifiers !== wheelModifiersRef.current) {
       wheelModifiersRef.current = modifiers;

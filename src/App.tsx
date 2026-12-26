@@ -667,11 +667,32 @@ export default function App() {
         e.preventDefault();
       }
     };
+    const isWindows = navigator.userAgent.includes("Windows");
+    const heldKeys = new Set<string>();
+    const blockSystemMenu = (e: KeyboardEvent) => {
+      if (!isWindows || e.key !== "Alt") return;
+      if (e.ctrlKey || e.metaKey || e.shiftKey) return;
+      if (heldKeys.size === 0) e.preventDefault();
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Alt") heldKeys.add(e.key);
+      blockKeyZoom(e);
+      blockSystemMenu(e);
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.key !== "Alt") heldKeys.delete(e.key);
+      blockSystemMenu(e);
+    };
+    const clearHeldKeys = () => heldKeys.clear();
     window.addEventListener("wheel", blockWheelZoom, { passive: false, capture: true });
-    window.addEventListener("keydown", blockKeyZoom, true);
+    window.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("keyup", onKeyUp, true);
+    window.addEventListener("blur", clearHeldKeys);
     return () => {
       window.removeEventListener("wheel", blockWheelZoom, { capture: true });
-      window.removeEventListener("keydown", blockKeyZoom, true);
+      window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("keyup", onKeyUp, true);
+      window.removeEventListener("blur", clearHeldKeys);
     };
   }, []);
 
