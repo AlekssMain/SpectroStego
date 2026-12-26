@@ -17,6 +17,8 @@ import {
 import { SpectrogramView } from "./SpectrogramView";
 import { Icon } from "./Icon";
 import { IconButton, Segmented } from "./controls";
+import { useI18n } from "../i18n";
+import { codecLabel, readabilityLabel } from "../i18n/backend";
 
 export function CanvasPanel({
   loaded,
@@ -36,6 +38,7 @@ export function CanvasPanel({
   onFreqViewChange,
   onResetView,
   onSpaceTap,
+  snapshotRef,
   onPlotSizeChange,
   onSelectLayer,
   onUpdateLayer,
@@ -60,6 +63,7 @@ export function CanvasPanel({
   onFreqViewChange: (start: number, end: number) => void;
   onResetView: () => void;
   onSpaceTap: () => void;
+  snapshotRef: { current: (() => string | null) | null };
   onPlotSizeChange: (width: number, height: number) => void;
   onSelectLayer: (id: number) => void;
   onUpdateLayer: (id: number, patch: Partial<Layer>, coalesceKey: string) => void;
@@ -67,6 +71,7 @@ export function CanvasPanel({
   onOpenAdvanced: () => void;
   onExitCodec: () => void;
 }) {
+  const { t } = useI18n();
   const meta = renderData?.meta ?? null;
   const zoomBy = (factor: number) => {
     const span = viewEnd - viewStart;
@@ -95,11 +100,11 @@ export function CanvasPanel({
   const zoomed = viewEnd - viewStart < 0.999 || freqViewEnd - freqViewStart < 0.999;
   const readability = meta?.readability;
   return (
-    <section className="canvas-column" aria-label="Спектрограмма и визуализация">
-      <div className="canvas-toolbar" role="toolbar" aria-label="Параметры отображения спектрограммы">
+    <section className="canvas-column" aria-label={t("Spectrogram and visualization")}>
+      <div className="canvas-toolbar" role="toolbar" aria-label={t("Spectrogram display options")}>
         <div className="tool-group">
           <div className="compact-select">
-            <label htmlFor="palette-select">Палитра</label>
+            <label htmlFor="palette-select">{t("Palette")}</label>
             <div className="select-wrap">
               <select
                 id="palette-select"
@@ -112,12 +117,12 @@ export function CanvasPanel({
             </div>
           </div>
           <Segmented
-            ariaLabel="Шкала оси частот"
+            ariaLabel={t("Frequency axis scale")}
             value={display.freqScale}
             onChange={(freqScale) => onDisplayChange({ freqScale })}
             options={[
-              { value: "linear", label: "Лин.", title: "Линейная шкала частот" },
-              { value: "log", label: "Log", title: "Логарифмическая шкала частот" },
+              { value: "linear", label: t("Lin."), title: t("Linear frequency scale") },
+              { value: "log", label: "Log", title: t("Logarithmic frequency scale") },
             ]}
             className="segmented-compact"
           />
@@ -125,28 +130,28 @@ export function CanvasPanel({
             type="button"
             className={`toggle-btn toolbar-toggle ${display.split ? "is-active" : ""}`}
             aria-pressed={display.split}
-            title="Шторка сравнения: исходный спектр слева, итоговый микс справа"
+            title={t("Comparison curtain: source spectrum on the left, final mix on the right")}
             onClick={() => onDisplayChange({ split: !display.split })}
           >
             <Icon name="sliders" size={15} />
-            <span>До / После</span>
+            <span>{t("Before / After")}</span>
           </button>
         </div>
         <div className="tool-group tool-group-right">
-          <div className="zoom-group" role="group" aria-label="Масштаб времени">
-            <span className="zoom-axis-label" aria-hidden="true">сек</span>
-            <IconButton icon="zoomOut" label="Уменьшить масштаб времени" onClick={() => zoomBy(1.28)} disabled={viewEnd - viewStart >= 0.999} />
-            <IconButton icon="zoomIn" label="Увеличить масштаб времени" onClick={() => zoomBy(0.78)} />
-            <IconButton icon="fit" label="Показать весь фрагмент" onClick={onResetView} disabled={!zoomed} />
+          <div className="zoom-group" role="group" aria-label={t("Time zoom")}>
+            <span className="zoom-axis-label" aria-hidden="true">{t("sec")}</span>
+            <IconButton icon="zoomOut" label={t("Zoom out time")} onClick={() => zoomBy(1.28)} disabled={viewEnd - viewStart >= 0.999} />
+            <IconButton icon="zoomIn" label={t("Zoom in time")} onClick={() => zoomBy(0.78)} />
+            <IconButton icon="fit" label={t("Show the whole range")} onClick={onResetView} disabled={!zoomed} />
           </div>
-          <div className="zoom-group" role="group" aria-label="Масштаб частот">
-            <span className="zoom-axis-label" aria-hidden="true">Гц</span>
-            <IconButton icon="zoomOut" label="Уменьшить масштаб частот" onClick={() => zoomFreqBy(1.28)} disabled={freqViewEnd - freqViewStart >= 0.999} />
-            <IconButton icon="zoomIn" label="Увеличить масштаб частот" onClick={() => zoomFreqBy(0.78)} />
+          <div className="zoom-group" role="group" aria-label={t("Frequency zoom")}>
+            <span className="zoom-axis-label" aria-hidden="true">{t("Hz")}</span>
+            <IconButton icon="zoomOut" label={t("Zoom out frequency")} onClick={() => zoomFreqBy(1.28)} disabled={freqViewEnd - freqViewStart >= 0.999} />
+            <IconButton icon="zoomIn" label={t("Zoom in frequency")} onClick={() => zoomFreqBy(0.78)} />
           </div>
           <button type="button" className="btn btn-quiet btn-small advanced-trigger" onClick={onOpenAdvanced}>
             <Icon name="sliders" size={15} />
-            <span>Расширенные</span>
+            <span>{t("Advanced")}</span>
           </button>
         </div>
       </div>
@@ -155,14 +160,19 @@ export function CanvasPanel({
         <div className="codec-banner" role="status">
           <span className="codec-banner-icon"><Icon name="headphones" size={16} /></span>
           <div className="codec-banner-copy">
-            <strong>Codec Preview: {meta.codec.codec}</strong>
+            <strong>Codec Preview: {codecLabel(meta.codec, t)}</strong>
             <span>
               {meta.codec.bitrateKbps > 0
-                ? `PCM ${formatBytes(meta.codec.sourceKb * 1024)} → MP3 ${formatBytes(meta.codec.encodedKb * 1024)}. График и плеер показывают декодированный файл.`
-                : `PCM ${formatBytes(meta.codec.sourceKb * 1024)} → только срез спектра. Аудио не кодируется, имитируется потеря верхней полосы.`}
+                ? t("PCM {source} → MP3 {encoded}. The chart and player show the decoded file.", {
+                    source: formatBytes(meta.codec.sourceKb * 1024),
+                    encoded: formatBytes(meta.codec.encodedKb * 1024),
+                  })
+                : t("PCM {source} → spectrum cutoff only. Audio is not encoded; the upper-band loss is simulated.", {
+                    source: formatBytes(meta.codec.sourceKb * 1024),
+                  })}
             </span>
           </div>
-          <button type="button" className="btn btn-secondary btn-small" onClick={onExitCodec}>Вернуться к миксу</button>
+          <button type="button" className="btn btn-secondary btn-small" onClick={onExitCodec}>{t("Back to mix")}</button>
         </div>
       )}
 
@@ -186,46 +196,47 @@ export function CanvasPanel({
           onFreqViewChange={onFreqViewChange}
           onSpaceTap={onSpaceTap}
           onSplitPosChange={(pos) => onDisplayChange({ splitPos: pos })}
+          snapshotRef={snapshotRef}
         />
         {readability && (
           <div
             className={`readability-badge level-${readability.level}`}
             role="status"
             aria-live="polite"
-            title={`SNR в полосе слоя: ${signed(readability.snrDb, 1)} дБ. RMS полезного сигнала: ${signed(readability.payloadDbfs, 1)} dBFS.${useCodec ? " Оценка относится к исходному миксу до сжатия." : ""}`}
+            title={`${t("Band SNR for the layer: {snr} dB. Payload RMS: {rms} dBFS.", { snr: signed(readability.snrDb, 1), rms: signed(readability.payloadDbfs, 1) })}${useCodec ? ` ${t("The estimate refers to the original mix before compression.")}` : ""}`}
           >
             <span className="status-dot" aria-hidden="true" />
             <div>
-              <strong>{readability.label}</strong>
+              <strong>{readabilityLabel(readability.level, t)}</strong>
               <span className="numeric">
-                SNR {signed(readability.snrDb, 1)} дБ · {signed(readability.payloadDbfs, 1)} dBFS
-                {useCodec && meta?.activePreview === "codec" ? " · до сжатия" : ""}
+                {t("SNR {snr} dB · {rms} dBFS", { snr: signed(readability.snrDb, 1), rms: signed(readability.payloadDbfs, 1) })}
+                {useCodec && meta?.activePreview === "codec" ? ` · ${t("before compression")}` : ""}
               </span>
             </div>
           </div>
         )}
         {!meta && (
-          <div className="canvas-loading-note" role="status">Первый рендер: подбираю разрешение под ширину графика…</div>
+          <div className="canvas-loading-note" role="status">{t("First render: fitting resolution to the chart width…")}</div>
         )}
       </div>
 
       <footer className="canvas-status">
-        <div className="zone-legend" aria-label="Цветовая разметка частот">
-          <span><i className="zone-bass" /> бас 20-500 Гц</span>
-          <span><i className="zone-warn" /> писк 1-4 кГц</span>
-          <span><i className="zone-stealth" /> стелс 5-16 кГц</span>
+        <div className="zone-legend" aria-label={t("Frequency color zones")}>
+          <span><i className="zone-bass" /> {t("bass 20-500 Hz")}</span>
+          <span><i className="zone-warn" /> {t("squeak 1-4 kHz")}</span>
+          <span><i className="zone-stealth" /> {t("stealth 5-16 kHz")}</span>
         </div>
         <div className="status-metrics">
           {meta && (
             <>
               <span className="numeric">{formatKHz(meta.sampleRate)}</span>
               <span className="numeric">FFT {display.fftSize} · {display.windowKind === "hann" ? "Hann" : "Blackman"}</span>
-              <span className="numeric render-time" title="Время последнего фонового рендера">
-                {meta.renderMs.toFixed(0)} мс
+              <span className="numeric render-time" title={t("Last background render time")}>
+                {t("{ms} ms", { ms: meta.renderMs.toFixed(0) })}
               </span>
             </>
           )}
-          {rendering && <span className="status-rendering">обновляю…</span>}
+          {rendering && <span className="status-rendering">{t("updating…")}</span>}
         </div>
       </footer>
     </section>

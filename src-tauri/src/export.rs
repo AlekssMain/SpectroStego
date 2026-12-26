@@ -417,7 +417,6 @@ mod tests {
         }
         write_flac(&path, &samples, 44100, 16).unwrap();
         let decoded = audio::decode_audio(path.to_str().unwrap());
-        println!("raw decode: {:?}", decoded.as_ref().map(|b| (b.sample_rate, b.frames())));
         assert!(decoded.is_ok());
         let _ = std::fs::remove_dir_all(&dir);
     }

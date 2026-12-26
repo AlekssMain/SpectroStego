@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { clamp, roundTo } from "../lib/defaults";
 import { Icon, type IconName } from "./Icon";
+import { useI18n } from "../i18n";
 
 export function IconButton({
   icon,
@@ -119,12 +120,13 @@ export function Slider({
   disabled?: boolean;
   onGestureStart?: () => void;
 }) {
+  const { t } = useI18n();
   const id = useId();
   const shift = useShiftHeld();
   const fineStep = step / 10;
   const shown = format ? format(value) : String(value);
   return (
-    <div className={`slider-field ${disabled ? "is-disabled" : ""}`} title="Двойной клик: сброс. Shift: шаг 0.1×">
+    <div className={`slider-field ${disabled ? "is-disabled" : ""}`} title={t("Double-click: reset. Shift: 0.1× step")}>
       <div className="slider-head">
         <label htmlFor={id}>{label}</label>
         <output htmlFor={id} className="numeric">{shown}</output>
@@ -177,6 +179,7 @@ export function NumberField({
   decimals?: number;
   title?: string;
 }) {
+  const { t } = useI18n();
   const id = useId();
   const inputRef = useRef<HTMLInputElement>(null);
   const digits = decimals ?? Math.max(0, Math.min(3, Math.ceil(-Math.log10(step))));
@@ -206,7 +209,7 @@ export function NumberField({
   }, [disabled]);
 
   return (
-    <div className={`number-field ${disabled ? "is-disabled" : ""}`} title={title ?? "Колесо мыши: точный шаг"}>
+    <div className={`number-field ${disabled ? "is-disabled" : ""}`} title={title ?? t("Mouse wheel: precise step")}>
       <label htmlFor={id}>{label}</label>
       <div className="number-input-wrap">
         <input

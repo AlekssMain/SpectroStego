@@ -26,9 +26,10 @@ import {
   formatKHz,
   formatTime,
   maxFrequencyHz,
-  PAYLOAD_LABELS,
+  payloadLabel,
 } from "../lib/defaults";
 import type { LoadedAudio } from "../types";
+import { useI18n, type Translator } from "../i18n";
 
 const LEFT = 64;
 const RIGHT = 22;
@@ -86,6 +87,10 @@ interface BrushStrokeState {
   workingMask: Uint8Array;
   start: BrushPoint;
   last: BrushPoint;
+  startScreen: BrushPoint;
+  lastScreen: BrushPoint;
+  shape: Layer["brushShape"];
+  shapeDrawn: boolean;
   straight: boolean;
   style: BrushStyle;
   strokeKey: string;
@@ -165,8 +170,14 @@ function compileShader(gl: WebGL2RenderingContext, type: number, source: string)
 }
 
 function initGl(canvas: HTMLCanvasElement): GlState {
-  const gl = canvas.getContext("webgl2", { alpha: false, antialias: false, depth: false, stencil: false });
-  if (!gl) throw new Error("WebGL2 недоступен в этом окружении");
+  const gl = canvas.getContext("webgl2", {
+    alpha: false,
+    antialias: false,
+    depth: false,
+    stencil: false,
+    preserveDrawingBuffer: true,
+  });
+  if (!gl) throw new Error("WebGL2 is unavailable in this environment");
   const vs = compileShader(gl, gl.VERTEX_SHADER, VERT);
   const fs = compileShader(gl, gl.FRAGMENT_SHADER, FRAG);
   const program = gl.createProgram();
@@ -231,11 +242,11 @@ function formatFreqTick(hz: number): string {
   return `${Math.round(hz)}`;
 }
 
-function formatTimeTick(sec: number, step: number): string {
+function formatTimeTick(sec: number, step: number, t: Translator): string {
   if (step >= 1) return formatTime(sec, false);
   const digits = step >= 0.1 ? 1 : step >= 0.01 ? 2 : 3;
   if (sec >= 60) return `${formatTime(sec, false)}.${Math.round((sec % 1) * 10 ** digits).toString().padStart(digits, "0")}`;
-  return `${sec.toFixed(digits)}с`;
+  return `${sec.toFixed(digits)}${t("s")}`;
 }
 
 function cursorForHandle(name: DragMode): string {
@@ -259,9 +270,25 @@ function isLayerRenderable(layer: Layer): boolean {
   return layer.kind !== "none" && !layer.muted;
 }
 
-function layerTag(layer: Layer, index: number): string {
-  const muted = layer.muted && layer.kind !== "none" ? " · MUTE" : "";
-  return `${String(index + 1).padStart(2, "0")} · ${PAYLOAD_LABELS[layer.kind].toUpperCase()}${muted}`;
+function layerTag(layer: Layer, index: number, t: Translator): string {
+  const muted = layer.muted && layer.kind !== "none" ? ` · ${t("Mute").toUpperCase()}` : "";
+  return `${String(index + 1).padStart(2, "0")} · ${payloadLabel(layer.kind, t).toUpperCase()}${muted}`;
+}
+
+function drawSplitLabels(ctx: CanvasRenderingContext2D, sx: number, py: number, t: Translator): void {
+  const before = t("BEFORE");
+  const after = t("AFTER");
+  ctx.font = "600 9.5px 'JetBrains Mono', ui-monospace, monospace";
+  const beforeWidth = Math.max(31, Math.ceil(ctx.measureText(before).width) + 12);
+  const afterWidth = Math.max(47, Math.ceil(ctx.measureText(after).width) + 12);
+  ctx.fillStyle = "rgba(11, 13, 16, 0.8)";
+  ctx.fillRect(sx - 8 - beforeWidth, py + 23, beforeWidth, 17);
+  ctx.fillRect(sx + 8, py + 23, afterWidth, 17);
+  ctx.fillStyle = "#C7CCD4";
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  ctx.fillText(before, sx - beforeWidth - 2, py + 32);
+  ctx.fillText(after, sx + 14, py + 32);
 }
 
 function getLabelRect(x0: number, y0: number, tag: string, plotY: number, plotH: number): { x: number; y: number; w: number; h: number } {
@@ -403,6 +430,7 @@ export interface SpectrogramViewProps {
   onFreqViewChange: (start: number, end: number) => void;
   onSpaceTap: () => void;
   onSplitPosChange: (pos: number) => void;
+  snapshotRef: { current: (() => string | null) | null };
 }
 
 export function SpectrogramView({
@@ -424,7 +452,9 @@ export function SpectrogramView({
   onFreqViewChange,
   onSpaceTap,
   onSplitPosChange,
+  snapshotRef,
 }: SpectrogramViewProps) {
+  const { t } = useI18n();
   const stageRef = useRef<HTMLDivElement>(null);
   const glCanvasRef = useRef<HTMLCanvasElement>(null);
   const overlayRef = useRef<HTMLCanvasElement>(null);
@@ -650,7 +680,7 @@ export function SpectrogramView({
         if (hx < g.plotX || hx > g.plotX + g.plotW || hy < g.plotY || hy > g.plotY + g.plotH) continue;
         if (Math.hypot(x - hx, y - hy) <= HANDLE_HIT) return { layer: active, mode: name as DragMode, y0, y1 };
       }
-      const tag = layerTag(active, project.layers.indexOf(active));
+      const tag = layerTag(active, project.layers.indexOf(active), t);
       const label = getLabelRect(x0, y0, tag, g.plotY, g.plotH);
       if (x >= label.x && x <= label.x + label.w && y >= label.y && y <= label.y + label.h) {
         return { layer: active, mode: "move", y0, y1 };
@@ -666,7 +696,7 @@ export function SpectrogramView({
       const x1 = timeToX(layer.startSec + layer.durationSec, g);
       const y0 = freqToY(layer.maxHz, g);
       const y1 = freqToY(layer.minHz, g);
-      const tag = layerTag(layer, i);
+      const tag = layerTag(layer, i, t);
       const label = getLabelRect(x0, y0, tag, g.plotY, g.plotH);
       if (x >= label.x && x <= label.x + label.w && y >= label.y && y <= label.y + label.h) {
         return { layer, mode: "move", y0, y1 };
@@ -676,7 +706,7 @@ export function SpectrogramView({
       }
     }
     return null;
-  }, [project.layers, selectedLayerId, timeToX, freqToY]);
+  }, [project.layers, selectedLayerId, timeToX, freqToY, t]);
 
   const updateCursor = useCallback((x: number, y: number, g: Geometry) => {
     if (x < g.plotX || x > g.plotX + g.plotW || y < g.plotY || y > g.plotY + g.plotH) {
@@ -701,7 +731,7 @@ export function SpectrogramView({
     const workingMask = baseMask.slice();
     const start = brushPointForLayer(layer, x, y, g);
     const style = brushStyleForLayer(layer, g);
-    stampBrushDab(workingMask, start.x, start.y, style);
+    const shape = layer.brushShape;
     const strokeKey = `stroke:${layer.id}:${++strokeNonceRef.current}`;
     brushRef.current = {
       layer,
@@ -709,14 +739,68 @@ export function SpectrogramView({
       workingMask,
       start,
       last: start,
+      startScreen: { x, y },
+      lastScreen: { x, y },
+      shape,
+      shapeDrawn: false,
       straight: false,
       style,
       strokeKey,
     };
-    onUpdateLayer(layer.id, { brushMask: encodeBrushMask(workingMask) }, strokeKey);
+    if (shape === "free") {
+      stampBrushDab(workingMask, start.x, start.y, style);
+      onUpdateLayer(layer.id, { brushMask: encodeBrushMask(workingMask) }, strokeKey);
+    }
   }, [onBeginGesture, brushPointForLayer, brushStyleForLayer, onUpdateLayer]);
 
+  const shapeOutlinePoints = (shape: Layer["brushShape"], from: BrushPoint, to: BrushPoint): BrushPoint[] => {
+    if (shape === "rect") {
+      return [from, { x: to.x, y: from.y }, to, { x: from.x, y: to.y }, from];
+    }
+    if (shape === "ellipse") {
+      const cx = (from.x + to.x) / 2;
+      const cy = (from.y + to.y) / 2;
+      const rx = Math.abs(to.x - from.x) / 2;
+      const ry = Math.abs(to.y - from.y) / 2;
+      const steps = Math.max(24, Math.min(180, Math.ceil((rx + ry) * 0.6)));
+      const points: BrushPoint[] = [];
+      for (let i = 0; i <= steps; i++) {
+        const angle = -Math.PI / 2 + (i / steps) * Math.PI * 2;
+        points.push({ x: cx + Math.cos(angle) * rx, y: cy + Math.sin(angle) * ry });
+      }
+      return points;
+    }
+    return [];
+  };
+
   const extendBrushStroke = (stroke: BrushStrokeState, x: number, y: number, g: Geometry, shiftKey: boolean) => {
+    if (stroke.shape !== "free") {
+      let tx = x;
+      let ty = y;
+      if (shiftKey) {
+        const dx = tx - stroke.startScreen.x;
+        const dy = ty - stroke.startScreen.y;
+        const side = Math.max(Math.abs(dx), Math.abs(dy));
+        tx = stroke.startScreen.x + Math.sign(dx) * side;
+        ty = stroke.startScreen.y + Math.sign(dy) * side;
+      }
+      if (!stroke.shapeDrawn && tx === stroke.startScreen.x && ty === stroke.startScreen.y) return;
+      if (stroke.shapeDrawn && tx === stroke.lastScreen.x && ty === stroke.lastScreen.y) return;
+      stroke.workingMask.set(stroke.baseMask);
+      const points = shapeOutlinePoints(stroke.shape, stroke.startScreen, { x: tx, y: ty });
+      let previous: BrushPoint | null = null;
+      for (const point of points) {
+        const mapped = brushPointForLayer(stroke.layer, point.x, point.y, g);
+        if (!previous) stampBrushDab(stroke.workingMask, mapped.x, mapped.y, stroke.style);
+        else drawBrushSegment(stroke.workingMask, previous, mapped, stroke.style, false);
+        previous = mapped;
+      }
+      stroke.shapeDrawn = true;
+      stroke.lastScreen = { x: tx, y: ty };
+      stroke.last = brushPointForLayer(stroke.layer, x, y, g);
+      onUpdateLayer(stroke.layer.id, { brushMask: encodeBrushMask(stroke.workingMask) }, stroke.strokeKey);
+      return;
+    }
     const pt = brushPointForLayer(stroke.layer, x, y, g);
     let changed = false;
     if (shiftKey) {
@@ -1170,7 +1254,7 @@ export function SpectrogramView({
       ctx.fillStyle = "rgba(244, 241, 234, 0.72)";
       ctx.font = `500 13px ${sans}`;
       ctx.textAlign = "center";
-      ctx.fillText("Считаю спектрограмму…", px + pw / 2, py + ph / 2);
+      ctx.fillText(t("Rendering spectrogram…"), px + pw / 2, py + ph / 2);
       ctx.textAlign = "left";
     }
 
@@ -1249,7 +1333,7 @@ export function SpectrogramView({
       ctx.setLineDash([]);
       ctx.strokeRect(Math.round(x0) + 0.5, Math.round(y0) + 0.5, Math.max(1, Math.round(x1 - x0)), Math.max(1, Math.round(y1 - y0)));
       // Функциональная плашка слоя.
-      const tag = layerTag(layer, index);
+      const tag = layerTag(layer, index, t);
       ctx.font = `600 9.5px ${sans}`;
       const tagRect = getLabelRect(x0, y0, tag, py, ph);
       ctx.fillStyle = active ? "#F59E0B" : "#171B23";
@@ -1294,14 +1378,7 @@ export function SpectrogramView({
       ctx.lineTo(sx, py + 15);
       ctx.closePath();
       ctx.fill();
-      ctx.fillStyle = "rgba(11, 13, 16, 0.8)";
-      ctx.fillRect(sx - 39, py + 23, 31, 17);
-      ctx.fillRect(sx + 8, py + 23, 47, 17);
-      ctx.fillStyle = "#C7CCD4";
-      ctx.font = `600 9.5px ${sans}`;
-      ctx.textBaseline = "middle";
-      ctx.fillText("ДО", sx - 33, py + 32);
-      ctx.fillText("ПОСЛЕ", sx + 14, py + 32);
+      drawSplitLabels(ctx, sx, py, t);
       ctx.restore();
     }
 
@@ -1381,8 +1458,8 @@ export function SpectrogramView({
     ctx.textAlign = "left";
     ctx.fillStyle = "#5F6875";
     ctx.font = `600 10px ${sans}`;
-    ctx.fillText("Гц", 9, 15);
-    ctx.fillText("сек", 9, size.h - 9);
+    ctx.fillText(t("Hz"), 9, 15);
+    ctx.fillText(t("sec"), 9, size.h - 9);
 
     // Время снизу.
     ctx.font = `500 10px ${mono}`;
@@ -1392,7 +1469,7 @@ export function SpectrogramView({
     for (let s = firstTick; s <= viewEndSec + 0.000001; s += timeStep) {
       const x = timeToX(s, g);
       if (x < px + 8 || x > px + pw - 8) continue;
-      ctx.fillText(formatTimeTick(s, timeStep), x, py + ph + 14);
+      ctx.fillText(formatTimeTick(s, timeStep, t), x, py + ph + 14);
       ctx.strokeStyle = "rgba(205, 212, 223, 0.26)";
       ctx.lineWidth = 1;
       ctx.beginPath();
@@ -1406,7 +1483,143 @@ export function SpectrogramView({
     ctx.strokeStyle = "#1E232D";
     ctx.lineWidth = 1;
     ctx.strokeRect(px + 0.5, py + 0.5, pw - 1, ph - 1);
-  }, [size, geometry, renderData, payloadBoxes, selectedLayerId, display.split, display.splitPos, cursor, player, timeToX, freqToY]);
+  }, [size, geometry, renderData, payloadBoxes, selectedLayerId, display.split, display.splitPos, cursor, player, timeToX, freqToY, t]);
+
+  const captureSnapshot = useCallback((): string | null => {
+    const glCanvas = glCanvasRef.current;
+    if (!glCanvas || !renderData || size.w <= 0 || size.h <= 0) return null;
+    const output = document.createElement("canvas");
+    const scale = 2;
+    output.width = Math.max(1, Math.round(size.w * scale));
+    output.height = Math.max(1, Math.round(size.h * scale));
+    const ctx = output.getContext("2d");
+    if (!ctx) return null;
+    ctx.setTransform(scale, 0, 0, scale, 0, 0);
+    ctx.fillStyle = "#0B0D10";
+    ctx.fillRect(0, 0, size.w, size.h);
+    const g = geometry;
+    const { plotX: px, plotY: py, plotW: pw, plotH: ph } = g;
+    const mono = "'JetBrains Mono', ui-monospace, monospace";
+    const sans = mono;
+    const viewStartSec = g.viewStart * g.duration;
+    const viewEndSec = (g.viewStart + g.viewSpan) * g.duration;
+    const visibleSpan = viewEndSec - viewStartSec;
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(glCanvas, px, py, pw, ph);
+
+    const freqTicks: number[] = [];
+    const fLo = normToFreq(g.freqLo, g.freqScale, g.nyq);
+    const fHi = normToFreq(g.freqHi, g.freqScale, g.nyq);
+    if (g.freqScale === "linear") {
+      const step = niceStep(Math.max(1, fHi - fLo) / 7);
+      for (let f = Math.ceil((fLo - 1e-6) / step) * step; f <= fHi + 1e-6; f += step) freqTicks.push(f);
+    } else if (g.freqHi - g.freqLo > 0.8) {
+      [20, 30, 50, 80, 100, 150, 200, 300, 500, 800, 1000, 1500, 2000, 3000, 5000, 8000, 10000, 15000, 20000, 30000]
+        .filter((f) => f <= g.nyq * 1.001)
+        .forEach((f) => freqTicks.push(f));
+    } else {
+      const step = niceStep(Math.max(1, fHi - fLo) / 6);
+      for (let f = Math.ceil((fLo - 1e-6) / step) * step; f <= fHi + 1e-6; f += step) freqTicks.push(f);
+    }
+    const timeStep = niceStep(visibleSpan / Math.max(4, Math.floor(pw / 105)));
+    const firstTick = Math.ceil(viewStartSec / timeStep - 0.000001) * timeStep;
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(px, py, pw, ph);
+    ctx.clip();
+    ctx.font = `500 10px ${mono}`;
+    ctx.textBaseline = "middle";
+    for (const f of freqTicks) {
+      const y = Math.round(freqToY(f, g)) + 0.5;
+      if (y < py + 6 || y > py + ph - 5) continue;
+      ctx.strokeStyle = "rgba(225, 230, 238, 0.055)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(px, y);
+      ctx.lineTo(px + pw, y);
+      ctx.stroke();
+    }
+    for (let s = firstTick; s <= viewEndSec + 0.000001; s += timeStep) {
+      const x = Math.round(timeToX(s, g)) + 0.5;
+      if (x < px + 1 || x > px + pw - 1) continue;
+      ctx.strokeStyle = "rgba(225, 230, 238, 0.055)";
+      ctx.beginPath();
+      ctx.moveTo(x, py);
+      ctx.lineTo(x, py + ph);
+      ctx.stroke();
+    }
+    if (display.split && renderData.original) {
+      const sx = px + display.splitPos * pw;
+      ctx.save();
+      ctx.strokeStyle = "#F4F1EA";
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      ctx.moveTo(sx, py);
+      ctx.lineTo(sx, py + ph);
+      ctx.stroke();
+      ctx.fillStyle = "#F4F1EA";
+      ctx.beginPath();
+      ctx.moveTo(sx - 5, py + 8);
+      ctx.lineTo(sx + 5, py + 8);
+      ctx.lineTo(sx, py + 15);
+      ctx.closePath();
+      ctx.fill();
+      drawSplitLabels(ctx, sx, py, t);
+      ctx.restore();
+    }
+    ctx.restore();
+
+    ctx.font = `500 10px ${mono}`;
+    ctx.fillStyle = "#8E96A2";
+    ctx.textAlign = "right";
+    ctx.textBaseline = "middle";
+    for (const f of freqTicks) {
+      const y = freqToY(f, g);
+      if (y < py + 8 || y > py + ph - 5) continue;
+      ctx.fillText(formatFreqTick(f), px - 14, y);
+      ctx.strokeStyle = "rgba(205, 212, 223, 0.26)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(px - 5, Math.round(y) + 0.5);
+      ctx.lineTo(px, Math.round(y) + 0.5);
+      ctx.stroke();
+    }
+    ctx.textAlign = "left";
+    ctx.fillStyle = "#5F6875";
+    ctx.font = `600 10px ${sans}`;
+    ctx.fillText(t("Hz"), 9, 15);
+    ctx.fillText(t("sec"), 9, size.h - 9);
+    ctx.font = `500 10px ${mono}`;
+    ctx.fillStyle = "#8E96A2";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    for (let s = firstTick; s <= viewEndSec + 0.000001; s += timeStep) {
+      const x = timeToX(s, g);
+      if (x < px + 8 || x > px + pw - 8) continue;
+      ctx.fillText(formatTimeTick(s, timeStep, t), x, py + ph + 14);
+      ctx.strokeStyle = "rgba(205, 212, 223, 0.26)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(Math.round(x) + 0.5, py + ph);
+      ctx.lineTo(Math.round(x) + 0.5, py + ph + 4);
+      ctx.stroke();
+    }
+    ctx.textAlign = "left";
+    ctx.strokeStyle = "#1E232D";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(px + 0.5, py + 0.5, pw - 1, ph - 1);
+    try {
+      return output.toDataURL("image/png");
+    } catch {
+      return null;
+    }
+  }, [display, geometry, renderData, size.h, size.w, timeToX, freqToY, t]);
+
+  snapshotRef.current = captureSnapshot;
+  useEffect(() => () => {
+    if (snapshotRef.current === captureSnapshot) snapshotRef.current = null;
+  }, [captureSnapshot, snapshotRef]);
 
   drawOverlayRef.current = drawOverlay;
   useEffect(() => {
@@ -1434,7 +1647,7 @@ export function SpectrogramView({
     >
       <span>{formatKHz(cursor.freq)}</span>
       <i />
-      <span>{cursor.time.toFixed(3)} с</span>
+      <span>{cursor.time.toFixed(3)} {t("s")}</span>
     </div>
   ) : null;
 
@@ -1456,7 +1669,7 @@ export function SpectrogramView({
         className="spectro-overlay"
         tabIndex={0}
         role="application"
-        aria-label="Интерактивная спектрограмма. Перетаскивайте рамку слоя мышью, в режиме кисти рисуйте по холсту. Колесо мыши изменяет масштаб времени, Ctrl и колесо масштабируют частоты. Средняя или правая кнопка, Alt или Space с левой кнопкой панорамируют. Стрелки листают увеличенную область. Точные значения доступны в числовых полях инспектора."
+        aria-label={t("Interactive spectrogram. Drag a layer frame with the mouse; in brush mode, draw on the canvas. The mouse wheel changes time zoom, Ctrl and the wheel zoom frequencies. Middle or right button, Alt or Space with the left button pans. Arrow keys scroll the zoomed area. Exact values are available in the inspector's numeric fields.")}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={endDrag}
@@ -1486,7 +1699,7 @@ export function SpectrogramView({
             const ns = frac * (1 - span);
             onViewChange(ns, ns + span);
           }}
-          label="Горизонтальная прокрутка спектрограммы"
+          label={t("Horizontal spectrogram scroll")}
         />
       )}
       {freqViewEnd - freqViewStart < 0.999 && (
@@ -1500,13 +1713,13 @@ export function SpectrogramView({
             const lo = (1 - span) * (1 - frac);
             onFreqViewChange(lo, lo + span);
           }}
-          label="Вертикальная прокрутка частот"
+          label={t("Vertical frequency scroll")}
         />
       )}
       {glError && (
         <div className="canvas-error" role="alert">
-          <strong>Не удалось включить WebGL2.</strong>
-          <span>{glError}. Обновите драйвер видеокарты или WebView2.</span>
+          <strong>{t("Could not enable WebGL2.")}</strong>
+          <span>{glError ? `${glError}. ` : ""}{t("Update the graphics driver or WebView2.")}</span>
         </div>
       )}
       {cursorReadout}

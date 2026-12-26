@@ -1,5 +1,6 @@
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use base64::Engine as _;
 use tauri::ipc::Response;
 use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindowBuilder};
 
@@ -171,20 +172,98 @@ pub fn cancel_render(state: State<'_, AppState>) {
     bump_generation(&state);
 }
 
+fn normalize_language(language: Option<&str>) -> &'static str {
+    match language.unwrap_or("").split(['-', '_']).next().unwrap_or("").to_ascii_lowercase().as_str() {
+        "ru" => "ru",
+        "de" => "de",
+        "es" => "es",
+        _ => "en",
+    }
+}
+
+fn help_window_title(language: &str) -> &'static str {
+    match language {
+        "ru" => "SpectroStego: Справка",
+        "de" => "SpectroStego: Hilfe",
+        "es" => "SpectroStego: Ayuda",
+        _ => "SpectroStego: Help",
+    }
+}
+
+fn dispatch_help_language(window: &tauri::WebviewWindow, language: &str) {
+    let value = serde_json::to_string(language).unwrap_or_else(|_| "\"en\"".to_string());
+    let script = format!(
+        "window.dispatchEvent(new CustomEvent('spectrostego-locale', {{ detail: {value} }}));"
+    );
+    let _ = window.eval(script);
+}
+
 #[tauri::command]
-pub async fn open_help_window(app: AppHandle) -> CmdResult<()> {
+pub async fn open_help_window(app: AppHandle, language: Option<String>) -> CmdResult<()> {
+    let lang = normalize_language(language.as_deref());
     if let Some(window) = app.get_webview_window("help") {
+        let _ = window.set_title(help_window_title(lang));
+        dispatch_help_language(&window, lang);
         let _ = window.show();
         let _ = window.set_focus();
         return Ok(());
     }
-    WebviewWindowBuilder::new(&app, "help", WebviewUrl::App("index.html?view=help".into()))
-        .title("SpectroStego: Справка")
+    WebviewWindowBuilder::new(
+        &app,
+        "help",
+        WebviewUrl::App(format!("index.html?view=help&lang={lang}").into()),
+    )
+        .title(help_window_title(lang))
         .inner_size(680.0, 560.0)
         .min_inner_size(560.0, 420.0)
         .resizable(true)
         .center()
         .build()
         .map_err(|e| format!("Не удалось открыть окно справки: {e}"))?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn sync_help_language(app: AppHandle, language: String) -> CmdResult<()> {
+    let lang = normalize_language(Some(&language));
+    if let Some(window) = app.get_webview_window("help") {
+        window
+            .set_title(help_window_title(lang))
+            .map_err(|e| format!("Не удалось обновить заголовок справки: {e}"))?;
+        dispatch_help_language(&window, lang);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn save_png_snapshot(path: String, data_url: String) -> CmdResult<()> {
+    let target = std::path::Path::new(&path);
+    if target
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .map(|ext| ext.eq_ignore_ascii_case("png"))
+        != Some(true)
+    {
+        return Err("Файл снимка должен иметь расширение .png".into());
+    }
+    let encoded = data_url
+        .strip_prefix("data:image/png;base64,")
+        .ok_or_else(|| "Некорректный формат PNG-снимка".to_string())?;
+    if encoded.len() > 48 * 1024 * 1024 {
+        return Err("PNG-снимок превышает допустимый размер".into());
+    }
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(encoded)
+        .map_err(|e| format!("Ошибка декодирования PNG: {e}"))?;
+    const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
+    if bytes.len() > 32 * 1024 * 1024 || !bytes.starts_with(&PNG_SIGNATURE) {
+        return Err("Некорректные данные PNG-снимка".into());
+    }
+    if let Some(parent) = target.parent() {
+        if !parent.as_os_str().is_empty() && !parent.exists() {
+            return Err(format!("Папка не существует: {}", parent.display()));
+        }
+    }
+    std::fs::write(target, bytes).map_err(|e| format!("Не удалось сохранить PNG-снимок: {e}"))?;
     Ok(())
 }

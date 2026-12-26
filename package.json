@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite --port 1420 --strictPort",
     "build": "tsc --noEmit && vite build",
+    "release:build": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-release.ps1",
     "preview": "vite preview --port 4173",
     "tauri": "tauri",
     "test:core": "cargo test --manifest-path src-tauri/Cargo.toml --lib",

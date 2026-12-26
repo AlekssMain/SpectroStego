@@ -10,7 +10,14 @@ import "@fontsource/jetbrains-mono/latin-700.css";
 import "./index.css";
 import App from "./App";
 import { HelpWindow } from "./components/HelpWindow";
+import { detectInitialLanguage, I18nProvider } from "./i18n";
 
-const isHelp = new URLSearchParams(window.location.search).get("view") === "help";
+const params = new URLSearchParams(window.location.search);
+const isHelp = params.get("view") === "help";
+const initialLanguage = detectInitialLanguage(isHelp ? params.get("lang") : null);
 
-ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(isHelp ? <HelpWindow /> : <App />);
+ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
+  <I18nProvider initialLanguage={initialLanguage}>
+    {isHelp ? <HelpWindow /> : <App />}
+  </I18nProvider>,
+);

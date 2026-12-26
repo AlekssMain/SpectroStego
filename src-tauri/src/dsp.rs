@@ -95,6 +95,7 @@ pub fn spectrogram_bytes(
 }
 
 /// Вариант без обёртки AudioBuffer: позволяет считать STFT прямо по кэшированному миксу.
+#[allow(clippy::too_many_arguments)]
 pub fn spectrogram_bytes_slice(
     samples: &[f32],
     sample_rate: u32,
@@ -195,7 +196,7 @@ pub fn spectral_carve(input: &AudioBuffer, regions: &[CarveRegion]) -> AudioBuff
         let start: isize = f as isize * hop as isize - (n / 2) as isize;
         let center_sec = (start + (n / 2) as isize) as f32 / sr;
         let mut any = false;
-        for k in 0..=n / 2 {
+        for (k, gain) in gains.iter_mut().enumerate() {
             let hz = k as f32 * sr / n as f32;
             let mut gate: f32 = 0.0;
             for r in regions {
@@ -222,7 +223,7 @@ pub fn spectral_carve(input: &AudioBuffer, regions: &[CarveRegion]) -> AudioBuff
                 };
                 gate = gate.max(t_gate * f_gate);
             }
-            gains[k] = 1.0 - (1.0 - ATTENUATION) * gate;
+            *gain = 1.0 - (1.0 - ATTENUATION) * gate;
             any |= gate > 0.0001;
         }
         lbuf.fill(Complex32::new(0.0, 0.0));
@@ -298,9 +299,9 @@ pub fn high_cut(input: &AudioBuffer, cutoff_hz: f32) -> AudioBuffer {
     let mut lbuf = vec![Complex32::new(0.0, 0.0); n];
     let mut rbuf = vec![Complex32::new(0.0, 0.0); n];
     let mut gains = vec![1.0_f32; n / 2 + 1];
-    for k in 0..=n / 2 {
+    for (k, gain) in gains.iter_mut().enumerate() {
         let hz = k as f32 * sr / n as f32;
-        gains[k] = if hz <= cutoff - 120.0 {
+        *gain = if hz <= cutoff - 120.0 {
             1.0
         } else if hz >= cutoff + 80.0 {
             0.0
@@ -567,8 +568,8 @@ pub fn band_power(
             }
         }
         fft.process(&mut buf);
-        for k in k0..=k1 {
-            sum += buf[k].norm_sqr() as f64;
+        for bin in &buf[k0..=k1] {
+            sum += bin.norm_sqr() as f64;
         }
         count += 1;
         if offset + n >= len {
@@ -591,6 +592,7 @@ pub fn rms_dbfs(samples: &[f32]) -> f32 {
     10.0 * (mean.max(1e-24)).log10() as f32
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn readability_reading(
     layer_id: u32,
     payload_raw: &[f32],
@@ -722,7 +724,7 @@ mod tests {
         let img = spectrogram_bytes(&buf, 0.0, 1.0, 128, 512, WindowKind::Hann, &|| false).unwrap();
         assert_eq!(img.len(), 128 * 256);
         assert!(img.iter().any(|q| *q > 180));
-        assert!(img.iter().any(|q| *q == 0));
+        assert!(img.contains(&0));
     }
 
     #[test]
@@ -769,5 +771,19 @@ mod tests {
         let high_out = band_power(&output.samples, sr, 0.1, 0.8, 17500.0, 19000.0);
         assert!(low_out > low_in * 0.95, "low_in={low_in}, low_out={low_out}");
         assert!(high_out < high_in * 0.01, "high_in={high_in}, high_out={high_out}");
+    }
+
+    #[test]
+    fn frequency_range_rejects_reversed_narrow_and_non_finite_bands() {
+        let sr = 44100;
+        assert!(validate_frequency_range(1000.0, 1000.0, sr).is_err());
+        assert!(validate_frequency_range(2000.0, 1000.0, sr).is_err());
+        assert!(validate_frequency_range(1000.0, 1049.0, sr).is_err());
+        assert!(validate_frequency_range(1000.0, 1050.0, sr).is_ok());
+        assert!(validate_frequency_range(10.0, 1000.0, sr).is_err());
+        assert!(validate_frequency_range(20.0, 21550.0, sr).is_ok());
+        assert!(validate_frequency_range(20.0, 21551.0, sr).is_err());
+        assert!(validate_frequency_range(f32::NAN, 1000.0, sr).is_err());
+        assert!(validate_frequency_range(1000.0, f32::INFINITY, sr).is_err());
     }
 }

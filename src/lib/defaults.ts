@@ -8,6 +8,7 @@ import type {
   PayloadKind,
   Project,
 } from "../types";
+import { getLanguage, translate, type Language, type Translator } from "../i18n";
 
 export const APP_VERSION = "1.1.0";
 
@@ -38,14 +39,18 @@ export const DEFAULT_EXPORT: ExportSettings = {
   tags: [],
 };
 
-export const PAYLOAD_LABELS: Record<PayloadKind, string> = {
-  text: "Текст",
-  image: "Картинка",
-  qr: "QR-код",
-  morse: "Морзе",
-  brush: "Кисть",
-  none: "Выкл",
+const PAYLOAD_LABEL_KEYS: Record<PayloadKind, Parameters<Translator>[0]> = {
+  text: "Text",
+  image: "Image",
+  qr: "QR code",
+  morse: "Morse",
+  brush: "Brush",
+  none: "Off",
 };
+
+export function payloadLabel(kind: PayloadKind, t: Translator = (key, vars) => translate(key, vars)): string {
+  return t(PAYLOAD_LABEL_KEYS[kind]);
+}
 
 export const FONT_IDS = {
   display: "builtin:russo",
@@ -106,7 +111,7 @@ export function makeLayer(id: number, sampleRate: number, durationSec: number, k
   const maxDuration = Math.max(0.3, durationSec - startSec);
   return {
     id,
-    name: `Слой ${String(id).padStart(2, "0")}`,
+    name: `Layer ${String(id).padStart(2, "0")}`,
     kind,
     text: kind === "qr" ? "https://example.org/key" : kind === "morse" ? "SOS SPECTRO" : kind === "image" ? "" : "SPECTRO",
     fontId: FONT_IDS.display,
@@ -126,6 +131,7 @@ export function makeLayer(id: number, sampleRate: number, durationSec: number, k
     logCompensate: false,
     brushMask: "",
     brushTool: "brush",
+    brushShape: "free",
     brushSize: 22,
     brushHardness: 0.65,
     brushOpacity: 0.9,
@@ -166,32 +172,39 @@ export function effectiveDuration(loaded: LoadedAudio | null, filters: CarrierFi
   return Math.max(0.1, end - finalStart);
 }
 
-export function layerTitle(layer: Layer): string {
-  if (layer.kind === "none") return "Режим не выбран";
-  if (layer.muted) return `Mute · ${layerTitle({ ...layer, muted: false })}`;
-  if (layer.kind === "brush") return "Рисунок кистью";
+export function layerTitle(layer: Layer, t: Translator): string {
+  if (layer.kind === "none") return t("Mode not selected");
+  if (layer.muted) return `${t("Mute")} · ${layerTitle({ ...layer, muted: false }, t)}`;
+  if (layer.kind === "brush") return t("Brush drawing");
   if (layer.kind === "text") {
     const first = layer.text.split(/\r?\n/)[0].trim();
-    return first ? first.slice(0, 14) : "Пустой текст";
+    return first ? first.slice(0, 14) : t("Empty text");
   }
   if (layer.kind === "image") {
-    const name = layer.imagePath?.split(/[\\/]/).pop() || "нет файла";
+    const name = layer.imagePath?.split(/[\\/]/).pop() || t("No file");
     return name.slice(0, 16);
   }
-  if (layer.kind === "qr") return "QR-код";
-  return "Морзе";
+  if (layer.kind === "qr") return t("QR code");
+  return t("Morse");
 }
 
+const NUMBER_LOCALES: Record<Language, string> = {
+  ru: "ru-RU",
+  en: "en-US",
+  de: "de-DE",
+  es: "es-ES",
+};
+
 export function formatHz(hz: number, digits = 0): string {
-  return `${hz.toLocaleString("ru-RU", { minimumFractionDigits: digits, maximumFractionDigits: digits })} Гц`;
+  return `${hz.toLocaleString(NUMBER_LOCALES[getLanguage()], { minimumFractionDigits: digits, maximumFractionDigits: digits })} ${translate("Hz")}`;
 }
 
 export function formatKHz(hz: number): string {
   if (hz >= 1000) {
     const v = hz / 1000;
-    return `${v.toLocaleString("ru-RU", { maximumFractionDigits: 2 })} кГц`;
+    return `${v.toLocaleString(NUMBER_LOCALES[getLanguage()], { maximumFractionDigits: 2 })} ${translate("kHz")}`;
   }
-  return `${Math.round(hz)} Гц`;
+  return `${Math.round(hz)} ${translate("Hz")}`;
 }
 
 export function formatTime(sec: number, withMs = true): string {
@@ -209,9 +222,9 @@ export function formatTime(sec: number, withMs = true): string {
 }
 
 export function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} Б`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} КБ`;
-  return `${(bytes / 1024 / 1024).toFixed(2)} МБ`;
+  if (bytes < 1024) return `${bytes} ${translate("B")}`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} ${translate("KB")}`;
+  return `${(bytes / 1024 / 1024).toFixed(2)} ${translate("MB")}`;
 }
 
 export function signed(value: number, digits = 0): string {

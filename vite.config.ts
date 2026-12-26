@@ -18,5 +18,7 @@ export default defineConfig({
     target: "es2022",
     minify: "esbuild",
     sourcemap: false,
+    // Four complete interface and help dictionaries are bundled into the app.
+    chunkSizeWarningLimit: 800,
   },
 });

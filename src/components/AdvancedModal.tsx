@@ -3,13 +3,15 @@ import { formatBytes, hexSeed, signed } from "../lib/defaults";
 import { Modal } from "./Modal";
 import { SelectField, Slider, Toggle } from "./controls";
 import { Icon } from "./Icon";
+import { useI18n } from "../i18n";
+import { codecLabel, codecNote, readabilityLabel } from "../i18n/backend";
 
-const CODEC_PRESET_LABELS: Record<CodecPresetId, string> = {
+const CODEC_PRESET_LABELS = {
   mp3_128: "MP3 128 kbps",
   mp3_64: "MP3 64 kbps",
-  cutoff_16k: "Срез выше 16 кГц",
-  cutoff_14k: "Срез выше 14 кГц",
-};
+  cutoff_16k: "Cutoff above 16 kHz",
+  cutoff_14k: "Cutoff above 14 kHz",
+} as const satisfies Record<CodecPresetId, string>;
 
 export function AdvancedModal({
   open,
@@ -42,42 +44,43 @@ export function AdvancedModal({
   onExitCodec: () => void;
   onCodecPresetChange: (preset: CodecPresetId) => void;
 }) {
+  const { t } = useI18n();
   return (
     <Modal
       open={open}
-      title="Расширенные настройки"
-      subtitle="Анализ спектрограммы, фаза синтеза и проверка стойкости к сжатию."
+      title={t("Advanced settings")}
+      subtitle={t("Spectrogram analysis, synthesis phase and compression resilience checks.")}
       onClose={onClose}
       width={650}
       footer={
         <>
-          <span className="modal-foot-note">Базовые параметры остаются на главном экране.</span>
+          <span className="modal-foot-note">{t("Basic parameters stay on the main screen.")}</span>
           <div className="modal-foot-actions">
-            <button type="button" className="btn btn-primary" onClick={onClose}>Готово</button>
+            <button type="button" className="btn btn-primary" onClick={onClose}>{t("Done")}</button>
           </div>
         </>
       }
     >
       <div className="advanced-form">
         <section className="advanced-section">
-          <h3><span>01</span> Анализ спектрограммы</h3>
+          <h3><span>01</span> {t("Spectrogram analysis")}</h3>
           <div className="form-grid-2">
             <SelectField
-              label="Размер окна FFT (отображение)"
+              label={t("FFT window size (display)")}
               value={display.fftSize}
               onChange={(v) => onDisplayChange({ fftSize: Number(v) as DisplaySettings["fftSize"] })}
-              hint="Больше окно: выше разрешение по частоте, но ниже по времени. 2048 подходит для большинства треков."
+              hint={t("Larger window: better frequency resolution but worse time resolution. 2048 suits most tracks.")}
             >
-              <option value={1024}>1024 · быстрый обзор</option>
-              <option value={2048}>2048 · баланс</option>
-              <option value={4096}>4096 · детали по частоте</option>
-              <option value={8192}>8192 · максимальная точность</option>
+              <option value={1024}>{t("1024 · quick overview")}</option>
+              <option value={2048}>{t("2048 · balanced")}</option>
+              <option value={4096}>{t("4096 · frequency detail")}</option>
+              <option value={8192}>{t("8192 · maximum precision")}</option>
             </SelectField>
             <SelectField
-              label="Оконная функция"
+              label={t("Window function")}
               value={display.windowKind}
               onChange={(v) => onDisplayChange({ windowKind: v as DisplaySettings["windowKind"] })}
-              hint="Hann даёт ровный рисунок. Blackman подавляет боковые лепестки, но сильнее размывает тонкие штрихи."
+              hint={t("Hann gives an even image. Blackman suppresses side lobes but blurs fine strokes more.")}
             >
               <option value="hann">Hann</option>
               <option value="blackman">Blackman</option>
@@ -85,100 +88,108 @@ export function AdvancedModal({
           </div>
           <div className="form-grid-2">
             <Slider
-              label="Нижняя граница отображения"
+              label={t("Display floor")}
               value={display.dbFloor}
               min={-120}
               max={-45}
               step={1}
               defaultValue={-82}
               onChange={(v) => onDisplayChange({ dbFloor: v, dbCeil: Math.max(display.dbCeil, v + 10) })}
-              format={(v) => `${Math.round(v)} дБ`}
-              hint="Всё тише этого уровня станет фоном палитры."
+              format={(v) => t("{value} dB", { value: Math.round(v) })}
+              hint={t("Everything quieter than this level becomes the palette background.")}
             />
             <Slider
-              label="Верхняя граница отображения"
+              label={t("Display ceiling")}
               value={display.dbCeil}
               min={-35}
               max={0}
               step={1}
               defaultValue={-8}
               onChange={(v) => onDisplayChange({ dbCeil: Math.max(v, display.dbFloor + 10) })}
-              format={(v) => `${Math.round(v)} дБ`}
-              hint="Яркость самых громких участков. На файл и громкость не влияет."
+              format={(v) => t("{value} dB", { value: Math.round(v) })}
+              hint={t("Brightness of the loudest areas. Does not affect the file or volume.")}
             />
           </div>
         </section>
 
         <section className="advanced-section">
-          <h3><span>02</span> Фаза ISTFT</h3>
+          <h3><span>02</span> {t("ISTFT phase")}</h3>
           <div className="phase-row">
             <div>
-              <span className="field-label">Случайная фаза для каждого кадра</span>
-              <p className="hint">Синтез: ISTFT 2048, шаг 512, Hann, микро-фейд 12 мс. Seed: <strong className="mono">{hexSeed(phaseSeed)}</strong></p>
+              <span className="field-label">{t("Random phase for each frame")}</span>
+              <p className="hint">{t("Synthesis: ISTFT 2048, hop 512, Hann, 12 ms micro-fade. Seed:")} <strong className="mono">{hexSeed(phaseSeed)}</strong></p>
             </div>
             <button type="button" className="btn btn-secondary btn-small" onClick={onReseedPhase}>
-              <Icon name="reset" size={15} /> Сменить фазу
+              <Icon name="reset" size={15} /> {t("Change phase")}
             </button>
           </div>
-          <p className="hint">Новый seed пересобирает буферы слоёв. Это помогает, если на слух заметен тональный призвук от случайных фаз.</p>
+          <p className="hint">{t("A new seed rebuilds layer buffers. This helps when random-phase tonal artifacts are audible.")}</p>
         </section>
 
         <section className="advanced-section">
-          <h3><span>03</span> Компенсация Log-шкалы</h3>
+          <h3><span>03</span> {t("Log-scale compensation")}</h3>
           {activeLayer ? (
             <Toggle
               checked={activeLayer.logCompensate}
               onChange={(v) => onLogCompensate(activeLayer.id, v)}
               disabled={activeLayer.kind === "none"}
-              label={`Растянуть рисунок для активного слоя (${activeLayer.name})`}
-              hint="Верхняя часть изображения заранее растягивается по логарифму частот. В лог-анализаторах (Spek, Sonic Visualiser) буквы выглядят ровнее. В линейном предпросмотре рисунок намеренно искажён."
+              label={t("Stretch the drawing for the active layer")}
+              hint={t("The upper part of the image is pre-stretched along the logarithmic frequency axis. In log analyzers (Spek, Sonic Visualiser) letters look more even. In the linear preview the drawing is intentionally distorted.")}
             />
           ) : (
-            <p className="hint">Добавьте слой, чтобы настроить компенсацию.</p>
+            <p className="hint">{t("Add a layer to configure compensation.")}</p>
           )}
         </section>
 
         <section className="advanced-section">
-          <h3><span>04</span> Предпросмотр после сжатия</h3>
+          <h3><span>04</span> {t("Post-compression preview")}</h3>
           <p className="hint">
-            MP3 кодируется через LAME и сразу декодируется в памяти. Срезы 16 и 14 кГц имитируют потерю верхней полосы в мессенджерах без кодирования. График и плеер переключаются на результат; оценка читаемости относится к исходному миксу до сжатия.
+            {t("MP3 is encoded with LAME and immediately decoded in memory. Cutoffs at 16 and 14 kHz simulate upper-band loss in messengers without encoding. The chart and player switch to the result; the readability estimate refers to the original mix before compression.")}
           </p>
           <SelectField
-            label="Сценарий сжатия"
+            label={t("Compression scenario")}
             value={codecPreset}
             onChange={(v) => onCodecPresetChange(v as CodecPresetId)}
-            hint="MP3 64 kbps теряет больше верхних деталей, чем 128 kbps. Срезы 16 и 14 кГц показывают только фильтрацию верхней полосы."
+            hint={t("MP3 64 kbps loses more high-frequency detail than 128 kbps. Cutoffs at 16 and 14 kHz show upper-band filtering only.")}
           >
-            <option value="mp3_128">MP3 128 kbps · LAME, Joint Stereo</option>
-            <option value="mp3_64">MP3 64 kbps · LAME, низкий битрейт</option>
-            <option value="cutoff_16k">Срез выше 16 кГц · Telegram, Discord (симуляция)</option>
-            <option value="cutoff_14k">Срез выше 14 кГц · жёсткое сжатие (симуляция)</option>
+            <option value="mp3_128">{t("MP3 128 kbps · LAME, Joint Stereo")}</option>
+            <option value="mp3_64">{t("MP3 64 kbps · LAME, low bitrate")}</option>
+            <option value="cutoff_16k">{t("Cutoff above 16 kHz · Telegram, Discord (simulation)")}</option>
+            <option value="cutoff_14k">{t("Cutoff above 14 kHz · heavy compression (simulation)")}</option>
           </SelectField>
           {useCodec && meta?.codec ? (
             <div className="codec-result">
               <div>
-                <strong>Активен: {meta.codec.codec}</strong>
+                <strong>{t("Active: {codec}", { codec: codecLabel(meta.codec, t) })}</strong>
                 <p>
                   {meta.codec.bitrateKbps > 0
-                    ? `PCM ${formatBytes(meta.codec.sourceKb * 1024)} → MP3 ${formatBytes(meta.codec.encodedKb * 1024)} · читаемость: ${meta.readability?.label ?? "нет данных"}`
-                    : `PCM ${formatBytes(meta.codec.sourceKb * 1024)} → ${meta.codec.codec} · читаемость: ${meta.readability?.label ?? "нет данных"}`}
+                    ? t("PCM {source} → MP3 {encoded} · readability: {readability}", {
+                        source: formatBytes(meta.codec.sourceKb * 1024),
+                        encoded: formatBytes(meta.codec.encodedKb * 1024),
+                        readability: meta.readability ? readabilityLabel(meta.readability.level, t) : t("No data"),
+                      })
+                    : t("PCM {source} → {codec} · readability: {readability}", {
+                        source: formatBytes(meta.codec.sourceKb * 1024),
+                        codec: codecLabel(meta.codec, t),
+                        readability: meta.readability ? readabilityLabel(meta.readability.level, t) : t("No data"),
+                      })}
                 </p>
-                <p className="hint">{meta.codec.note}</p>
+                <p className="hint">{codecNote(meta.codec, t)}</p>
               </div>
-              <button type="button" className="btn btn-secondary btn-small" onClick={onExitCodec}>Вернуться к оригиналу</button>
+              <button type="button" className="btn btn-secondary btn-small" onClick={onExitCodec}>{t("Back to original")}</button>
             </div>
           ) : (
             <div className="codec-start">
               <button type="button" className="btn btn-secondary" onClick={onStartCodec}>
-                <Icon name="headphones" size={16} /> Предпросмотр после сжатия ({CODEC_PRESET_LABELS[codecPreset]})
+                <Icon name="headphones" size={16} /> {t("Post-compression preview ({preset})", { preset: t(CODEC_PRESET_LABELS[codecPreset]) })}
               </button>
-              <span className="hint">Файл на диске не создаётся.</span>
+              <span className="hint">{t("No file is written to disk.")}</span>
             </div>
           )}
           {meta && useCodec && meta.activePreview === "codec" && (
             <div className="codec-metrics">
-              <span>Пик после декодирования <strong className="numeric">{signed(meta.peakDb, 2)} dBFS</strong></span>
-              <span>Рендер <strong className="numeric">{meta.renderMs.toFixed(0)} мс</strong></span>
+              <span>{t("Peak after decoding")} <strong className="numeric">{signed(meta.peakDb, 2)} dBFS</strong></span>
+              <span>{t("Render")} <strong className="numeric">{t("{ms} ms", { ms: meta.renderMs.toFixed(0) })}</strong></span>
             </div>
           )}
         </section>

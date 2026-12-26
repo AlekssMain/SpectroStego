@@ -1,7 +1,9 @@
 import type { ToastMessage } from "../types";
 import { Icon } from "./Icon";
+import { useI18n } from "../i18n";
 
 export function Toasts({ toasts, onDismiss }: { toasts: ToastMessage[]; onDismiss: (id: number) => void }) {
+  const { t } = useI18n();
   return (
     <div className="toast-viewport" aria-live="polite" aria-relevant="additions">
       {toasts.map((toast) => (
@@ -13,7 +15,7 @@ export function Toasts({ toasts, onDismiss }: { toasts: ToastMessage[]; onDismis
             <strong>{toast.title}</strong>
             {toast.detail && <span>{toast.detail}</span>}
           </div>
-          <button type="button" className="icon-btn toast-close" aria-label="Закрыть уведомление" onClick={() => onDismiss(toast.id)}>
+          <button type="button" className="icon-btn toast-close" aria-label={t("Close notification")} onClick={() => onDismiss(toast.id)}>
             <Icon name="close" size={15} />
           </button>
         </div>

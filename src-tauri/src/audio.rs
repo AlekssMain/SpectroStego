@@ -120,7 +120,7 @@ fn decode_stream(source: Box<dyn symphonia::core::io::MediaSource>, hint: Hint) 
                     SampleBuffer::<f32>::new(decoded.capacity() as u64, spec)
                 });
                 buf.clear();
-                let _ = buf.copy_interleaved_ref(decoded);
+                buf.copy_interleaved_ref(decoded);
                 let ch_count = spec.channels.count().max(1);
                 let n_frames = buf.samples().len() / ch_count;
                 let ch = spec.channels.count().max(1);
@@ -128,8 +128,7 @@ fn decode_stream(source: Box<dyn symphonia::core::io::MediaSource>, hint: Hint) 
                 match original_channels {
                     1 => {
                         samples.reserve(n_frames * 2);
-                        for f in 0..n_frames {
-                            let v = data[f];
+                        for &v in &data[..n_frames] {
                             samples.push(v);
                             samples.push(v);
                         }
@@ -170,7 +169,7 @@ fn decode_stream(source: Box<dyn symphonia::core::io::MediaSource>, hint: Hint) 
             samples.truncate(n * 2);
         }
     }
-    if samples.len() % 2 != 0 {
+    if !samples.len().is_multiple_of(2) {
         samples.pop();
     }
     // Защита от NaN/Inf в битых файлах.
@@ -221,12 +220,12 @@ pub fn estimate_cutoff_hz(audio: &AudioBuffer) -> f32 {
     let hop = (total_frames.saturating_sub(n) / windows).max(1);
     for w in 0..windows {
         let start = (w * hop).min(total_frames.saturating_sub(n));
-        for i in 0..n {
+        for (i, bin) in buffer.iter_mut().enumerate() {
             let idx = (start + i) * 2;
             let l = audio.samples.get(idx).copied().unwrap_or(0.0);
             let r = audio.samples.get(idx + 1).copied().unwrap_or(0.0);
             let win = 0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / (n - 1) as f32).cos();
-            buffer[i] = Complex32::new((l + r) * 0.5 * win, 0.0);
+            *bin = Complex32::new((l + r) * 0.5 * win, 0.0);
         }
         fft.process(&mut buffer);
         for (k, bin) in buffer.iter().enumerate().take(n / 2) {
@@ -374,10 +373,14 @@ pub fn lowpass(buffer: &AudioBuffer, cutoff_hz: f32, slope_db_oct: u32) -> Audio
     let w0 = std::f32::consts::TAU * fc / sr;
     let (sin_w, cos_w) = w0.sin_cos();
     // Q для каскада Баттерворта четвёртого порядка.
-    let qs: [f32; 4] = [0.70710678, 0.5411961, 1.306563, 0.70710678];
+    let qs: [f32; 4] = [
+        std::f32::consts::FRAC_1_SQRT_2,
+        0.5411961,
+        1.306563,
+        std::f32::consts::FRAC_1_SQRT_2,
+    ];
     let mut out = buffer.clone();
-    for stage in 0..stages {
-        let q = qs[stage];
+    for &q in qs.iter().take(stages) {
         let alpha = sin_w / (2.0 * q);
         let a0 = 1.0 + alpha;
         let b0 = (1.0 - cos_w) * 0.5 / a0;

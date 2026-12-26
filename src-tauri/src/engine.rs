@@ -51,11 +51,13 @@ struct CodecCache {
 
 #[derive(Default)]
 struct LayerBuild {
-    keys: Vec<(usize, Option<String>, Option<(u32, u32)>)>,
+    keys: Vec<LayerKeyEntry>,
     warnings: Vec<String>,
     synth_ms: f32,
     failed: bool,
 }
+
+type LayerKeyEntry = (usize, Option<String>, Option<(u32, u32)>);
 
 pub struct Engine {
     carrier: Option<Carrier>,
@@ -189,7 +191,7 @@ impl Engine {
         let mut carve_regions: Vec<CarveRegion> = Vec::new();
         if project.filters.spectral_carve {
             for layer in project.layers.iter().take(5) {
-                if layer.muted || matches!(layer.kind, PayloadKind::None) {
+                if layer.muted || matches!(layer.kind, PayloadKind::None) || payload::is_empty_content(layer) {
                     continue;
                 }
                 let s = layer.start_sec.clamp(0.0, clip_duration);
@@ -299,7 +301,7 @@ impl Engine {
             if cancel() {
                 bail!("cancelled");
             }
-            if layer.muted || matches!(layer.kind, PayloadKind::None) {
+            if layer.muted || matches!(layer.kind, PayloadKind::None) || payload::is_empty_content(layer) {
                 build.keys.push((idx, None, None));
                 continue;
             }
@@ -733,6 +735,18 @@ impl AppState {
             engine: Arc::new(std::sync::Mutex::new(Engine::new())),
             render_generation: Arc::new(AtomicU64::new(0)),
         }
+    }
+}
+
+impl Default for AppState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Default for Engine {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -1216,5 +1230,30 @@ mod tests {
         assert!(low14 < base_low * 0.02, "срез 14 кГц должен гасить 14.25 кГц: low14={low14}, base={base_low}");
         assert!(high14 < base_high * 0.01, "срез 14 кГц должен гасить 18.25 кГц: high14={high14}, base={base_high}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn whitespace_content_is_skipped_for_text_qr_morse_and_empty_brush() {
+        let mut engine = demo_engine();
+        let mut project = demo_project();
+        let cases = [
+            (PayloadKind::Text, " \n\t "),
+            (PayloadKind::Qr, "   "),
+            (PayloadKind::Morse, "\n\t"),
+            (PayloadKind::Brush, ""),
+        ];
+        for (index, (kind, text)) in cases.into_iter().enumerate() {
+            project.layers[0].kind = kind;
+            project.layers[0].text = text.to_string();
+            project.layers[0].brush_mask = String::new();
+            let meta = decode_header(
+                &engine
+                    .render(&request(project.clone(), false), &|| false, 50 + index as u64)
+                    .unwrap(),
+            );
+            assert!(meta.layer_rasters.is_empty(), "kind={kind:?}");
+            assert!(meta.readability.is_none(), "kind={kind:?}");
+            assert!(meta.warnings.is_empty(), "kind={kind:?} warnings={:?}", meta.warnings);
+        }
     }
 }

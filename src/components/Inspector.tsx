@@ -14,12 +14,14 @@ import {
   formatKHz,
   layerTitle,
   maxFrequencyHz,
-  PAYLOAD_LABELS,
+  payloadLabel,
   signed,
 } from "../lib/defaults";
 import { Accordion, IconButton, NumberField, Segmented, SelectField, Slider, Toggle } from "./controls";
 import { Icon } from "./Icon";
 import { MetadataEditor } from "./MetadataEditor";
+import { useI18n } from "../i18n";
+import { localizeBackend } from "../i18n/backend";
 
 const KEYLESS_CHANGE = "inspector-field";
 
@@ -77,6 +79,7 @@ export function Inspector({
   onSavePreset: () => void;
   onLoadPreset: () => void;
 }) {
+  const { t } = useI18n();
   const layer = project.layers.find((l) => l.id === selectedLayerId) ?? project.layers[0];
   const numLayer = project.layers.findIndex((l) => l.id === layer.id) + 1;
   const limits = {
@@ -91,21 +94,21 @@ export function Inspector({
   const fontsBuiltin = fonts.filter((f) => f.source === "builtin");
   const fontsSystem = fonts.filter((f) => f.source !== "builtin");
   const filePath = layer.imagePath;
-  const lowPassSummary = filters.lowPassEnabled ? `ФНЧ ${formatKHz(filters.lowPassHz)}` : "ФНЧ выкл.";
+  const lowPassSummary = filters.lowPassEnabled ? t("Low-Pass {freq}", { freq: formatKHz(filters.lowPassHz) }) : t("Low-Pass off");
   const filterSummary = `${lowPassSummary}${filters.spectralCarve ? " · Carve" : ""}`;
   const metadataSummary = project.exportSettings.stripMetadata
     ? project.exportSettings.tags.length > 0
-      ? `Очистка + ${project.exportSettings.tags.length} тег.`
-      : "Полная очистка"
+      ? t("Cleanup + {count} tags", { count: project.exportSettings.tags.length })
+      : t("Full cleanup")
     : project.exportSettings.tags.length > 0
-      ? `Сохранение + ${project.exportSettings.tags.length} тег.`
-      : "Сохранить теги";
+      ? t("Preserve + {count} tags", { count: project.exportSettings.tags.length })
+      : t("Keep tags");
 
   return (
-    <aside className="inspector" aria-label="Инспектор проекта">
+    <aside className="inspector" aria-label={t("Project inspector")}>
       <div className="inspector-scroll">
         <div className="layer-tabs-row">
-          <div className="layer-tabs" role="group" aria-label="Слои контента">
+          <div className="layer-tabs" role="group" aria-label={t("Content layers")}>
             {project.layers.map((l, i) => {
               const selected = l.id === layer.id;
               return (
@@ -114,80 +117,80 @@ export function Inspector({
                   type="button"
                   className={`layer-tab ${selected ? "is-active" : ""}`}
                   aria-pressed={selected}
-                  title={`${l.name}: ${layerTitle(l)}`}
+                  title={t("Layer {number}: {kind}", { number: String(i + 1).padStart(2, "0"), kind: layerTitle(l, t) })}
                   onClick={() => onSelectLayer(l.id)}
                 >
                   <span className="layer-tab-index numeric">{String(i + 1).padStart(2, "0")}</span>
-                  <span className="layer-tab-title">{layerTitle(l)}</span>
+                  <span className="layer-tab-title">{layerTitle(l, t)}</span>
                 </button>
               );
             })}
           </div>
           <div className="layer-tab-actions">
-            <IconButton icon="plus" label="Добавить слой" onClick={onAddLayer} disabled={project.layers.length >= 5} />
-            <IconButton icon="trash" label="Удалить активный слой" onClick={() => onRemoveLayer(layer.id)} disabled={project.layers.length <= 1} />
+            <IconButton icon="plus" label={t("Add layer")} onClick={onAddLayer} disabled={project.layers.length >= 5} />
+            <IconButton icon="trash" label={t("Remove active layer")} onClick={() => onRemoveLayer(layer.id)} disabled={project.layers.length <= 1} />
           </div>
         </div>
-        <p className="layer-count-hint">Слоёв: {project.layers.length} из 5. Каждый слой можно двигать и растягивать отдельно.</p>
+        <p className="layer-count-hint">{t("Layers: {count} of 5. Each layer can be moved and resized independently.", { count: project.layers.length })}</p>
 
         {meta && meta.warnings.length > 0 && (
           <div className="inspector-warnings" role="status">
             {meta.warnings.slice(0, 3).map((w, i) => (
-              <div key={i}><Icon name="warning" size={14} /><span>{w}</span></div>
+              <div key={i}><Icon name="warning" size={14} /><span>{localizeBackend(w)}</span></div>
             ))}
-            {meta.warnings.length > 3 && <span className="more-warnings">Ещё предупреждений: {meta.warnings.length - 3}</span>}
+            {meta.warnings.length > 3 && <span className="more-warnings">{t("More warnings: {count}", { count: meta.warnings.length - 3 })}</span>}
           </div>
         )}
 
         <section className="placement-block" aria-labelledby="placement-heading">
           <div className="section-heading">
-            <h2 id="placement-heading">Размещение</h2>
-            <span className="section-note numeric">{String(numLayer).padStart(2, "0")} · {PAYLOAD_LABELS[layer.kind]}</span>
+            <h2 id="placement-heading">{t("Placement")}</h2>
+            <span className="section-note numeric">{String(numLayer).padStart(2, "0")} · {payloadLabel(layer.kind, t)}</span>
           </div>
           <div className="placement-grid">
             <NumberField
-              label="Мин. частота, Гц"
+              label={t("Min frequency, Hz")}
               value={layer.minHz}
               min={20}
               max={Math.max(20, layer.maxHz - 50)}
               step={10}
               onChange={(v) => update({ minHz: clamp(v, 20, layer.maxHz - 50) }, `${KEYLESS_CHANGE}:${layer.id}:minHz`)}
-              title="Нижняя граница спектра слоя. Колесо мыши: ±10 Гц."
+              title={t("Lower edge of the layer spectrum. Mouse wheel: ±10 Hz.")}
             />
             <NumberField
-              label="Макс. частота, Гц"
+              label={t("Max frequency, Hz")}
               value={layer.maxHz}
               min={layer.minHz + 50}
               max={limits.cap}
               step={10}
               onChange={(v) => update({ maxHz: clamp(v, layer.minHz + 50, limits.cap) }, `${KEYLESS_CHANGE}:${layer.id}:maxHz`)}
-              title={`Безопасный предел: ${Math.round(limits.cap)} Гц (Найквист минус 500 Гц). Колесо мыши: ±10 Гц.`}
+              title={t("Safe limit: {cap} Hz (Nyquist minus 500 Hz). Mouse wheel: ±10 Hz.", { cap: Math.round(limits.cap) })}
             />
             <NumberField
-              label="Старт, сек"
+              label={t("Start, s")}
               value={layer.startSec}
               min={0}
               max={limits.maxStart}
               step={0.1}
               decimals={2}
               onChange={(v) => update({ startSec: clamp(v, 0, limits.maxStart) }, `${KEYLESS_CHANGE}:${layer.id}:start`)}
-              title="Начало слоя относительно рабочего фрагмента. Колесо мыши: ±0.1 с."
+              title={t("Layer start relative to the working range. Mouse wheel: ±0.1 s.")}
             />
             <NumberField
-              label="Длительность, сек"
+              label={t("Duration, s")}
               value={layer.durationSec}
               min={limits.minDur}
               max={limits.maxDur}
               step={0.1}
               decimals={2}
               onChange={(v) => update({ durationSec: clamp(v, limits.minDur, limits.maxDur) }, `${KEYLESS_CHANGE}:${layer.id}:duration`)}
-              title="Длительность слоя. Колесо мыши: ±0.1 с."
+              title={t("Layer duration. Mouse wheel: ±0.1 s.")}
             />
           </div>
           <div className="placement-foot">
-            <span className="hint">Тяните рамку на графике. Shift: шаг 0.1×.</span>
-            <button type="button" className="btn btn-quiet btn-small" onClick={onAutoProportion} disabled={layer.kind === "none" || layer.muted} title="Подобрать длительность так, чтобы пропорции рисунка на линейной спектрограмме были близки к исходным">
-              <Icon name="fit" size={14} /> Авто-пропорции
+            <span className="hint">{t("Drag the frame on the chart. Shift: 0.1× step.")}</span>
+            <button type="button" className="btn btn-quiet btn-small" onClick={onAutoProportion} disabled={layer.kind === "none" || layer.muted} title={t("Pick a duration so that the drawing's proportions on the linear spectrogram are close to the original")}>
+              <Icon name="fit" size={14} /> {t("Auto proportions")}
             </button>
           </div>
           <div className="layer-tools-row">
@@ -195,17 +198,17 @@ export function Inspector({
               checked={layer.kind !== "none" && !layer.muted}
               disabled={layer.kind === "none"}
               onChange={(v) => update({ muted: !v })}
-              label="Слой участвует в миксе"
-              hint="Mute: слой остаётся в проекте, но не встраивается и не экспортируется."
+              label={t("Layer is included in the mix")}
+              hint={t("Mute: the layer stays in the project but is not embedded or exported.")}
             />
-            <div className="layer-flip-row" role="group" aria-label="Отражение слоя">
+            <div className="layer-flip-row" role="group" aria-label={t("Layer mirroring")}>
               <button
                 type="button"
                 className={`toggle-btn layer-flip-btn ${layer.flipH ? "is-active" : ""}`}
                 aria-pressed={layer.flipH}
                 disabled={layer.kind === "none"}
                 onClick={() => update({ flipH: !layer.flipH })}
-                title="Отразить по горизонтали: реверс во времени"
+                title={t("Flip horizontally: reverse in time")}
               >
                 <Icon name="flipH" size={15} /><span>Flip H</span>
               </button>
@@ -215,7 +218,7 @@ export function Inspector({
                 aria-pressed={layer.flipV}
                 disabled={layer.kind === "none"}
                 onClick={() => update({ flipV: !layer.flipV })}
-                title="Отразить по вертикали: инверсия частот"
+                title={t("Flip vertically: invert frequencies")}
               >
                 <Icon name="flipV" size={15} /><span>Flip V</span>
               </button>
@@ -225,21 +228,21 @@ export function Inspector({
 
         <div className="accordion-stack">
           <Accordion
-            title="Содержимое"
-            summary={layerTitle(layer)}
+            title={t("Content")}
+            summary={layerTitle(layer, t)}
             defaultOpen
             icon={layer.kind === "brush" ? "brush" : layer.kind === "image" ? "image" : layer.kind === "qr" ? "qr" : layer.kind === "morse" ? "morse" : "text"}
           >
             <Segmented<PayloadKind>
-              ariaLabel="Тип содержимого слоя"
+              ariaLabel={t("Layer content type")}
               value={layer.kind}
               onChange={(kind) => onChangeKind(layer.id, kind)}
               options={[
-                { value: "text", label: "Текст", icon: "text" },
-                { value: "image", label: "Картинка", icon: "image" },
+                { value: "text", label: t("Text"), icon: "text" },
+                { value: "image", label: t("Image"), icon: "image" },
                 { value: "qr", label: "QR", icon: "qr" },
-                { value: "morse", label: "Морзе", icon: "morse" },
-                { value: "brush", label: "Кисть", icon: "brush" },
+                { value: "morse", label: t("Morse"), icon: "morse" },
+                { value: "brush", label: t("Brush"), icon: "brush" },
               ]}
               className="payload-kind-tabs"
             />
@@ -247,56 +250,56 @@ export function Inspector({
             {layer.kind === "text" && (
               <div className="content-fields">
                 <div className="field-block">
-                  <label htmlFor={`layer-text-${layer.id}`}>Надпись</label>
+                  <label htmlFor={`layer-text-${layer.id}`}>{t("Caption")}</label>
                   <textarea
                     id={`layer-text-${layer.id}`}
                     className="text-input textarea"
                     rows={3}
                     spellCheck={false}
-                    placeholder="Введите текст. Можно несколько строк…"
+                    placeholder={t("Enter text. Multiple lines are supported…")}
                     value={layer.text}
                     onChange={(e) => update({ text: e.target.value }, `${KEYLESS_CHANGE}:${layer.id}:text`)}
                   />
-                  <p className="hint">Перенос строки создаёт вторую строку на спектрограмме. Латиница и кириллица поддерживаются встроенными шрифтами.</p>
+                  <p className="hint">{t("A line break creates a second line on the spectrogram. Built-in fonts support Latin and Cyrillic.")}</p>
                 </div>
                 <SelectField
-                  label="Шрифт"
+                  label={t("Font")}
                   value={layer.fontId}
                   onChange={(value) => update({ fontId: value })}
-                  hint="Russo One и Play Bold дают самые плотные штрихи. Oswald и системные шрифты доступны в общем списке."
+                  hint={t("Russo One and Play Bold give the densest strokes. Installed system fonts appear in the shared list.")}
                 >
-                  <optgroup label="Встроенные гротески">
-                    {fontsBuiltin.length === 0 && <option value={layer.fontId}>Загружаю шрифты…</option>}
+                  <optgroup label={t("Built-in fonts")}>
+                    {fontsBuiltin.length === 0 && <option value={layer.fontId}>{t("Loading fonts…")}</option>}
                     {fontsBuiltin.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
                   </optgroup>
                   {fontsSystem.length > 0 && (
-                    <optgroup label={`Системные шрифты (${fontsSystem.length})`}>
+                    <optgroup label={t("System fonts ({count})", { count: fontsSystem.length })}>
                       {fontsSystem.map((f) => (
                         <option key={f.id} value={f.id}>
-                          {f.name}{f.supportsCyrillic ? " · кириллица" : " · только латиница"}
+                          {f.name}{f.supportsCyrillic ? t(" · Cyrillic") : t(" · Latin only")}
                         </option>
                       ))}
                     </optgroup>
                   )}
-                  {fontsLoading && <option value={layer.fontId}>Сканирую системные шрифты…</option>}
+                  {fontsLoading && <option value={layer.fontId}>{t("Scanning system fonts…")}</option>}
                 </SelectField>
                 {glyphWarning.length > 0 && (
                   <div className="inline-warning" role="alert">
                     <Icon name="warning" size={15} />
-                    <span>В шрифте нет глифов: {glyphWarning.join(" ")}. Выберите шрифт с кириллицей или уберите эти символы.</span>
+                    <span>{t("The font lacks glyphs: {glyphs}. Choose a font with Cyrillic support or remove these characters.", { glyphs: glyphWarning.join(" ") })}</span>
                   </div>
                 )}
                 <div className="slider-stack compact">
-                  <Slider label="Размер шрифта" value={layer.fontSize} min={36} max={220} step={1} defaultValue={132}
+                  <Slider label={t("Font size")} value={layer.fontSize} min={36} max={220} step={1} defaultValue={132}
                     onChange={(v) => update({ fontSize: v }, `${KEYLESS_CHANGE}:${layer.id}:fontSize`)}
                     format={(v) => `${Math.round(v)} px`} onGestureStart={onBeginGesture} />
-                  <Slider label="Трекинг" value={layer.tracking} min={-4} max={24} step={0.5} defaultValue={2}
+                  <Slider label={t("Tracking")} value={layer.tracking} min={-4} max={24} step={0.5} defaultValue={2}
                     onChange={(v) => update({ tracking: v }, `${KEYLESS_CHANGE}:${layer.id}:tracking`)}
                     format={(v) => `${signed(v, 1)} px`} onGestureStart={onBeginGesture} />
-                  <Slider label="Межстрочный интервал" value={layer.lineHeight} min={0.85} max={1.6} step={0.01} defaultValue={1.12}
+                  <Slider label={t("Line height")} value={layer.lineHeight} min={0.85} max={1.6} step={0.01} defaultValue={1.12}
                     onChange={(v) => update({ lineHeight: v }, `${KEYLESS_CHANGE}:${layer.id}:lineHeight`)}
                     format={(v) => `${v.toFixed(2)}×`} onGestureStart={onBeginGesture} />
-                  <Slider label="Обводка" value={layer.outline} min={0} max={6} step={0.25} defaultValue={1.25}
+                  <Slider label={t("Outline")} value={layer.outline} min={0} max={6} step={0.25} defaultValue={1.25}
                     onChange={(v) => update({ outline: v }, `${KEYLESS_CHANGE}:${layer.id}:outline`)}
                     format={(v) => `${v.toFixed(2)} px`} onGestureStart={onBeginGesture} />
                 </div>
@@ -308,35 +311,35 @@ export function Inspector({
                 <div className={`image-source-box ${filePath ? "has-file" : ""}`}>
                   <span className="image-source-icon"><Icon name="image" size={19} /></span>
                   <div className="image-source-copy">
-                    <strong>{filePath ? layerFileName(filePath) : "PNG, JPG или WEBP"}</strong>
-                    <span>{filePath ? "Изображение загружено" : "Перетащите файл в окно или вставьте из буфера"}</span>
+                    <strong>{filePath ? layerFileName(filePath) : "PNG, JPG, WEBP"}</strong>
+                    <span>{filePath ? t("Image loaded") : t("Drop a file into the window or paste from the clipboard")}</span>
                   </div>
                 </div>
                 <div className="button-row">
-                  <button type="button" className="btn btn-secondary btn-small" onClick={onOpenImage}><Icon name="folder" size={15} /> {filePath ? "Заменить" : "Выбрать файл"}</button>
-                  <button type="button" className="btn btn-secondary btn-small" onClick={onPasteImage}><Icon name="clipboard" size={15} /> Вставить (Ctrl+V)</button>
+                  <button type="button" className="btn btn-secondary btn-small" onClick={onOpenImage}><Icon name="folder" size={15} /> {filePath ? t("Replace") : t("Choose file")}</button>
+                  <button type="button" className="btn btn-secondary btn-small" onClick={onPasteImage}><Icon name="clipboard" size={15} /> {t("Paste (Ctrl+V)")}</button>
                 </div>
-                <Toggle checked={layer.invert} onChange={(v) => update({ invert: v })} label="Инвертировать цвета" hint="Белые участки становятся тишиной, тёмные начинают звучать." />
+                <Toggle checked={layer.invert} onChange={(v) => update({ invert: v })} label={t("Invert colors")} hint={t("White areas become silence, dark areas produce signal.")} />
                 <div className="slider-stack compact">
-                  <Slider label="Яркость" value={Math.round(layer.brightness * 100)} min={-100} max={100} step={1} defaultValue={0}
+                  <Slider label={t("Brightness")} value={Math.round(layer.brightness * 100)} min={-100} max={100} step={1} defaultValue={0}
                     onChange={(v) => update({ brightness: v / 100 }, `${KEYLESS_CHANGE}:${layer.id}:brightness`)}
                     format={(v) => `${signed(Math.round(v), 0)}%`} onGestureStart={onBeginGesture} />
-                  <Slider label="Контраст" value={Math.round(layer.contrast * 100)} min={-100} max={100} step={1} defaultValue={35}
+                  <Slider label={t("Contrast")} value={Math.round(layer.contrast * 100)} min={-100} max={100} step={1} defaultValue={35}
                     onChange={(v) => update({ contrast: v / 100 }, `${KEYLESS_CHANGE}:${layer.id}:contrast`)}
                     format={(v) => `${signed(Math.round(v), 0)}%`} onGestureStart={onBeginGesture} />
-                  <Slider label="Гамма" value={layer.gamma} min={0.4} max={2.4} step={0.02} defaultValue={1}
+                  <Slider label={t("Gamma")} value={layer.gamma} min={0.4} max={2.4} step={0.02} defaultValue={1}
                     onChange={(v) => update({ gamma: v }, `${KEYLESS_CHANGE}:${layer.id}:gamma`)}
                     format={(v) => v.toFixed(2)} onGestureStart={onBeginGesture}
-                    hint="Гамма больше 1 подсвечивает светлые детали, меньше 1 усиливает тени." />
+                    hint={t("Gamma above 1 brightens light details; below 1 strengthens shadows.")} />
                 </div>
-                <p className="hint">Яркость пикселя задаёт амплитуду сигнала на соответствующей частоте. Перевод в оттенки серого выполняется автоматически.</p>
+                <p className="hint">{t("Pixel brightness sets the signal amplitude at the corresponding frequency. Conversion to grayscale is automatic.")}</p>
               </div>
             )}
 
             {layer.kind === "qr" && (
               <div className="content-fields">
                 <div className="field-block">
-                  <label htmlFor={`layer-qr-${layer.id}`}>Текст или ссылка для QR-кода</label>
+                  <label htmlFor={`layer-qr-${layer.id}`}>{t("Text or link for the QR code")}</label>
                   <textarea
                     id={`layer-qr-${layer.id}`}
                     className="text-input textarea"
@@ -349,7 +352,7 @@ export function Inspector({
                 </div>
                 <div className="payload-note">
                   <span className="payload-note-label numeric">ECC M</span>
-                  <p>Светлые модули становятся сигналом, тёмные дают тишину. Держите квадратные пропорции: нажмите «Авто-пропорции» после ввода. Размер подбирается автоматически, до 1800 байт.</p>
+                  <p>{t("Bright modules become signal, dark modules produce silence. Keep square proportions: click Auto proportions after entering the text. The size is fitted automatically, up to 1800 bytes.")}</p>
                 </div>
               </div>
             )}
@@ -357,7 +360,7 @@ export function Inspector({
             {layer.kind === "morse" && (
               <div className="content-fields">
                 <div className="field-block">
-                  <label htmlFor={`layer-morse-${layer.id}`}>Сообщение азбукой Морзе</label>
+                  <label htmlFor={`layer-morse-${layer.id}`}>{t("Morse message")}</label>
                   <textarea
                     id={`layer-morse-${layer.id}`}
                     className="text-input textarea"
@@ -370,7 +373,7 @@ export function Inspector({
                 </div>
                 <div className="payload-note">
                   <Icon name="morse" size={17} />
-                  <p>Точка кодируется коротким штрихом, тире длинным. Поддерживаются кириллица, латиница, цифры и знаки препинания. Пробел разделяет слова.</p>
+                  <p>{t("A dot is encoded as a short stroke and a dash as a long one. Cyrillic, Latin, digits and punctuation are supported. A space separates words.")}</p>
                 </div>
               </div>
             )}
@@ -378,47 +381,72 @@ export function Inspector({
             {layer.kind === "brush" && (
               <div className="content-fields">
                 <Segmented<Layer["brushTool"]>
-                  ariaLabel="Инструмент рисования"
+                  ariaLabel={t("Drawing tool")}
                   value={layer.brushTool}
                   onChange={(brushTool) => update({ brushTool })}
                   options={[
-                    { value: "brush", label: "Кисть", icon: "brush", title: "Добавляет сигнал по мазку" },
-                    { value: "eraser", label: "Ластик", icon: "eraser", title: "Убирает сигнал с мазка" },
+                    { value: "brush", label: t("Brush"), icon: "brush", title: t("Adds signal along the stroke") },
+                    { value: "eraser", label: t("Eraser"), icon: "eraser", title: t("Removes signal along the stroke") },
                   ]}
                   className="segmented-compact brush-tool-tabs"
                 />
+                <div className="field-block">
+                  <span className="field-label">{t("Tool shape")}</span>
+                  <Segmented<Layer["brushShape"]>
+                    ariaLabel={t("Tool shape")}
+                    value={layer.brushShape}
+                    onChange={(brushShape) => update({ brushShape })}
+                    options={[
+                      { value: "free", label: t("Freehand"), title: t("Freehand brush; Shift draws a straight line") },
+                      { value: "rect", label: t("Rectangle"), title: t("Rectangle outline; Shift draws a square") },
+                      { value: "ellipse", label: t("Ellipse"), title: t("Ellipse outline; Shift draws a circle") },
+                    ]}
+                    className="segmented-compact brush-shape-tabs"
+                  />
+                </div>
                 <div className="slider-stack compact">
-                  <Slider label="Размер кисти" value={layer.brushSize} min={2} max={72} step={1} defaultValue={22}
+                  <Slider label={t("Brush size")} value={layer.brushSize} min={2} max={72} step={1} defaultValue={22}
                     onChange={(v) => update({ brushSize: v }, `${KEYLESS_CHANGE}:${layer.id}:brushSize`)}
                     format={(v) => `${Math.round(v)} px`} onGestureStart={onBeginGesture} />
-                  <Slider label="Жёсткость краёв" value={Math.round(layer.brushHardness * 100)} min={0} max={100} step={1} defaultValue={65}
+                  <Slider label={t("Edge hardness")} value={Math.round(layer.brushHardness * 100)} min={0} max={100} step={1} defaultValue={65}
                     onChange={(v) => update({ brushHardness: v / 100 }, `${KEYLESS_CHANGE}:${layer.id}:brushHardness`)}
                     format={(v) => `${Math.round(v)}%`} onGestureStart={onBeginGesture} />
-                  <Slider label="Интенсивность мазка" value={Math.round(layer.brushOpacity * 100)} min={10} max={100} step={1} defaultValue={90}
+                  <Slider label={t("Stroke intensity")} value={Math.round(layer.brushOpacity * 100)} min={10} max={100} step={1} defaultValue={90}
                     onChange={(v) => update({ brushOpacity: v / 100 }, `${KEYLESS_CHANGE}:${layer.id}:brushOpacity`)}
                     format={(v) => `${Math.round(v)}%`} onGestureStart={onBeginGesture} />
                 </div>
                 <div className="brush-clear-row">
                   <button type="button" className="btn btn-secondary btn-small" onClick={() => update({ brushMask: "" })} disabled={!layer.brushMask}>
-                    <Icon name="trash" size={15} /> Очистить рисунок
+                    <Icon name="trash" size={15} /> {t("Clear drawing")}
                   </button>
                 </div>
-                <p className="hint">Shift при клике или ведении проводит прямую от точки нажатия до курсора. Толщина задаётся в экранных пикселях на момент рисования, зум масштабирует готовый рисунок. Маска 640×180.</p>
-                <p className="hint">Рамку можно двигать за плашку слоя, маркеры и числовые поля. Ctrl + перетаскивание внутри рамки тоже перемещает слой, не меняя рисунок.</p>
+                <p className="hint">
+                  {layer.brushShape === "free"
+                    ? t("Shift while clicking or dragging draws a straight line from the press point to the cursor.")
+                    : layer.brushShape === "rect"
+                      ? t("The rectangle stretches from the press point to the release point. Shift draws a square.")
+                      : t("The ellipse stretches from the press point to the release point. Shift draws a circle.")}
+                  {" "}{t("Thickness is set in screen pixels at drawing time; zoom scales the finished drawing. Mask 640×180.")}
+                </p>
+                <p className="hint">{t("The frame can be moved by its label, handles and numeric fields. Ctrl + dragging inside the frame also moves the layer without changing the drawing.")}</p>
               </div>
             )}
 
             {layer.kind === "none" && (
               <div className="payload-note none-note">
                 <Icon name="mute" size={17} />
-                <p>Режим не выбран. Слой не встраивается и не экспортируется. Выберите режим выше, чтобы вернуть слой, или экспортируйте обработанную подложку без сигнала.</p>
+                <p>{t("No mode selected. The layer is not embedded or exported. Choose a mode above to bring the layer back, or export the processed carrier without a signal.")}</p>
               </div>
             )}
           </Accordion>
 
           <Accordion
-            title="Синтез и громкость"
-            summary={`${signed(project.carrierGainDb, 0)} / ${signed(project.payloadGainDb, 0)} дБ · ${Math.round(project.stereoWidth)}%`}
+            title={t("Synthesis and volume")}
+            summary={t("{carrier} / {payload} dB · {width}%", {
+              carrier: signed(project.carrierGainDb, 0),
+              payload: signed(project.payloadGainDb, 0),
+              width: Math.round(project.stereoWidth),
+            })}
             defaultOpen
             icon="sliders"
           >
@@ -431,9 +459,9 @@ export function Inspector({
                 step={1}
                 defaultValue={0}
                 onChange={(v) => onSynthChange({ carrierGainDb: v }, `${KEYLESS_CHANGE}:carrierGain`)}
-                format={(v) => `${signed(v, 0)} дБ`}
+                format={(v) => `${signed(v, 0)} dB`}
                 onGestureStart={onBeginGesture}
-                hint="Громкость исходного трека или дрона до микширования. Тихий трек можно поднять, перегруженный бас опустить; лимитер страхует пик на -1 dBFS."
+                hint={t("Volume of the source track or drone before mixing. A quiet track can be raised and a boomy bass lowered; the limiter protects peaks at -1 dBFS.")}
               />
               <Slider
                 label="Payload Gain"
@@ -443,9 +471,9 @@ export function Inspector({
                 step={1}
                 defaultValue={-18}
                 onChange={(v) => onSynthChange({ payloadGainDb: v }, `${KEYLESS_CHANGE}:gain`)}
-                format={(v) => `${signed(v, 0)} дБ`}
+                format={(v) => `${signed(v, 0)} dB`}
                 onGestureStart={onBeginGesture}
-                hint="Оптимально: -22…-15 дБ (чётко видно на графике, почти не слышно ушам)."
+                hint={t("Optimal: -22…-15 dB (clearly visible on the chart, almost inaudible to the ear).")}
               />
               <Slider
                 label="Stereo Width"
@@ -457,31 +485,31 @@ export function Inspector({
                 onChange={(v) => onSynthChange({ stereoWidth: v }, `${KEYLESS_CHANGE}:width`)}
                 format={(v) => `${Math.round(v)}%`}
                 onGestureStart={onBeginGesture}
-                hint="0%: центр, одинаково в L и R. 100%: левая половина рисунка уходит в L, правая в R. В моно слышны обе половины."
+                hint={t("0%: center, identical in L and R. 100%: the left half of the drawing goes to L, the right half to R. Both halves are heard in mono.")}
               />
             </div>
-            <p className="hint synthesis-note">Фаза случайная для каждого кадра ISTFT. Микро-фейд 12 мс на краях слоя убирает щелчки. Пики микса ограничиваются мягким лимитером до -1 dBFS.</p>
+            <p className="hint synthesis-note">{t("Phase is random for each ISTFT frame. A 12 ms micro-fade at layer edges removes clicks. Mix peaks are limited by a soft limiter to -1 dBFS.")}</p>
           </Accordion>
 
-          <Accordion title="Подложка: фильтры и фейды" summary={filterSummary} icon="sliders">
+          <Accordion title={t("Carrier: filters and fades")} summary={filterSummary} icon="sliders">
             <div className="content-fields">
               <div className="drone-entry">
                 <div>
-                  <strong>Саб-бас дрон</strong>
-                  <p className="hint">Новая чистая подложка 40-110 Гц. Создание заменяет текущий проект.</p>
+                  <strong>{t("Sub-bass drone")}</strong>
+                  <p className="hint">{t("A new clean carrier at 40-110 Hz. Creating it replaces the current project.")}</p>
                 </div>
                 <button type="button" className="btn btn-secondary btn-small" onClick={onOpenDrone}>
-                  <Icon name="wave" size={15} /> Создать дрон
+                  <Icon name="wave" size={15} /> {t("Create drone")}
                 </button>
               </div>
               <Toggle
                 checked={filters.lowPassEnabled}
                 onChange={(v) => onFiltersChange({ lowPassEnabled: v })}
-                label="Low-Pass: убрать высокие частоты"
-                hint="Глобальный ФНЧ подложки. После него в верхней части спектра остаётся чистое поле для надписи."
+                label={t("Low-Pass: remove high frequencies")}
+                hint={t("Global carrier low-pass filter. After it, the upper spectrum stays clear for the message.")}
               />
               <Slider
-                label="Частота среза"
+                label={t("Cutoff frequency")}
                 value={filters.lowPassHz}
                 min={300}
                 max={2500}
@@ -493,27 +521,27 @@ export function Inspector({
                 onGestureStart={onBeginGesture}
               />
               <SelectField
-                label="Крутизна спада"
+                label={t("Roll-off slope")}
                 value={filters.lowPassSlope}
                 disabled={!filters.lowPassEnabled}
                 onChange={(v) => onFiltersChange({ lowPassSlope: Number(v) })}
               >
-                <option value={12}>12 дБ/окт · мягкий</option>
-                <option value={24}>24 дБ/окт · рекомендую</option>
-                <option value={36}>36 дБ/окт · плотный</option>
-                <option value={48}>48 дБ/окт · максимальный</option>
+                <option value={12}>{t("12 dB/oct · gentle")}</option>
+                <option value={24}>{t("24 dB/oct · recommended")}</option>
+                <option value={36}>{t("36 dB/oct · steep")}</option>
+                <option value={48}>{t("48 dB/oct · maximum")}</option>
               </SelectField>
               <Toggle
                 checked={filters.spectralCarve}
                 onChange={(v) => onFiltersChange({ spectralCarve: v })}
-                label="Spectral Carve: вырезать полосу только под слоями"
-                hint="Band-stop только внутри прямоугольников активных слоёв, с затуханием около 42 дБ. Остальной спектр трека не трогается. При движении рамки подложка пересчитывается."
+                label={t("Spectral Carve: cut the band only under layers")}
+                hint={t("Band-stop only inside the rectangles of active layers, with about 42 dB attenuation. The rest of the track spectrum is untouched. When a frame moves, the carrier is recalculated.")}
               />
               <div className="divider" />
-              <div className="subsection-title">Обрезка и фейды</div>
+              <div className="subsection-title">{t("Trim and fades")}</div>
               <div className="placement-grid">
                 <NumberField
-                  label="Начало трека, сек"
+                  label={t("Track start, s")}
                   value={filters.trimStartSec}
                   min={0}
                   max={Math.max(0, loaded.durationSec - 0.2)}
@@ -522,7 +550,7 @@ export function Inspector({
                   onChange={(v) => onFiltersChange({ trimStartSec: clamp(v, 0, Math.max(0, Math.min(loaded.durationSec - 0.2, filters.trimEndSec - 0.15))) }, `${KEYLESS_CHANGE}:trimStart`)}
                 />
                 <NumberField
-                  label="Конец трека, сек"
+                  label={t("Track end, s")}
                   value={filters.trimEndSec <= 0 ? loaded.durationSec : filters.trimEndSec}
                   min={Math.min(loaded.durationSec, filters.trimStartSec + 0.15)}
                   max={loaded.durationSec}
@@ -531,7 +559,7 @@ export function Inspector({
                   onChange={(v) => onFiltersChange({ trimEndSec: clamp(v, Math.min(loaded.durationSec, filters.trimStartSec + 0.15), loaded.durationSec) }, `${KEYLESS_CHANGE}:trimEnd`)}
                 />
               </div>
-              <p className="hint">Рабочий фрагмент {clipDuration.toFixed(2)} с. Экспортируется только он.</p>
+              <p className="hint">{t("Working range {duration} s. Only this range is exported.", { duration: clipDuration.toFixed(2) })}</p>
               <div className="form-grid-2">
                 <Slider
                   label="Fade In"
@@ -541,7 +569,7 @@ export function Inspector({
                   step={0.01}
                   defaultValue={0.03}
                   onChange={(v) => onFiltersChange({ fadeInSec: v }, `${KEYLESS_CHANGE}:fadeIn`)}
-                  format={(v) => `${v.toFixed(2)} с`}
+                  format={(v) => t("{value} s", { value: v.toFixed(2) })}
                   onGestureStart={onBeginGesture}
                 />
                 <Slider
@@ -552,15 +580,15 @@ export function Inspector({
                   step={0.01}
                   defaultValue={0.04}
                   onChange={(v) => onFiltersChange({ fadeOutSec: v }, `${KEYLESS_CHANGE}:fadeOut`)}
-                  format={(v) => `${v.toFixed(2)} с`}
+                  format={(v) => t("{value} s", { value: v.toFixed(2) })}
                   onGestureStart={onBeginGesture}
                 />
               </div>
-              <p className="hint">Плавные фейды применяются к итоговому миксу на краях рабочего фрагмента.</p>
+              <p className="hint">{t("Smooth fades are applied to the final mix at the edges of the working range.")}</p>
             </div>
           </Accordion>
 
-          <Accordion title="Метаданные" summary={metadataSummary} icon="lock">
+          <Accordion title={t("Metadata")} summary={metadataSummary} icon="lock">
             <MetadataEditor
               settings={project.exportSettings}
               onChange={(settings) => onExportSettingsChange(settings, `${KEYLESS_CHANGE}:metadata`)}
@@ -571,10 +599,10 @@ export function Inspector({
       </div>
       <div className="inspector-footer">
         <div className="preset-actions">
-          <button type="button" className="btn btn-secondary btn-small" onClick={onSavePreset}><Icon name="save" size={15} /> Сохранить пресет</button>
-          <button type="button" className="btn btn-secondary btn-small" onClick={onLoadPreset}><Icon name="folder" size={15} /> Загрузить пресет</button>
+          <button type="button" className="btn btn-secondary btn-small" onClick={onSavePreset}><Icon name="save" size={15} /> {t("Save preset")}</button>
+          <button type="button" className="btn btn-secondary btn-small" onClick={onLoadPreset}><Icon name="folder" size={15} /> {t("Load preset")}</button>
         </div>
-        <p className="autosave-note">Сессия сохраняется на этом компьютере автоматически.</p>
+        <p className="autosave-note">{t("The session is saved automatically on this computer.")}</p>
       </div>
     </aside>
   );

@@ -55,6 +55,8 @@ import { AdvancedModal } from "./components/AdvancedModal";
 import { Toasts } from "./components/Toasts";
 import { Icon } from "./components/Icon";
 import { IconButton } from "./components/controls";
+import { normalizeLanguage, useI18n } from "./i18n";
+import { localizeBackend } from "./i18n/backend";
 
 const SESSION_KEY = "spectrostego.session.v1";
 const AUDIO_EXTENSIONS = ["flac", "wav", "mp3", "m4a", "ogg"];
@@ -63,9 +65,9 @@ const VALID_FFT = [1024, 2048, 4096, 8192];
 const VALID_PALETTES = ["magma", "inferno", "viridis", "grayscale", "audacity"];
 
 function errorText(error: unknown): string {
-  if (typeof error === "string") return error;
-  if (error instanceof Error) return error.message;
-  try { return JSON.stringify(error); } catch { return String(error); }
+  if (typeof error === "string") return localizeBackend(error);
+  if (error instanceof Error) return localizeBackend(error.message);
+  try { return localizeBackend(JSON.stringify(error)); } catch { return localizeBackend(String(error)); }
 }
 
 function isTextEditingTarget(target: EventTarget | null): boolean {
@@ -98,6 +100,15 @@ function sanitizeProject(raw: unknown, loaded: LoadedAudio | null): Project {
   const base = loaded ?? demoLoaded;
   const filterBase = defaultFilters(base.durationSec);
   const rawFilters = (r.filters && typeof r.filters === "object" ? r.filters : {}) as Partial<CarrierFilters>;
+  const totalDuration = Math.max(0.01, base.durationSec);
+  const rawTrimStart = Number(rawFilters.trimStartSec ?? 0);
+  const rawTrimEnd = Number(rawFilters.trimEndSec ?? totalDuration);
+  let trimStart = clamp(Number.isFinite(rawTrimStart) ? rawTrimStart : 0, 0, Math.max(0, totalDuration - 0.1));
+  let trimEnd = clamp(Number.isFinite(rawTrimEnd) && rawTrimEnd > 0 ? rawTrimEnd : totalDuration, Math.min(0.1, totalDuration), totalDuration);
+  if (trimEnd < trimStart + 0.1) {
+    trimEnd = Math.min(totalDuration, Math.max(trimStart + 0.1, trimEnd));
+    trimStart = Math.max(0, Math.min(trimStart, trimEnd - 0.1));
+  }
   const filters: CarrierFilters = {
     ...filterBase,
     ...rawFilters,
@@ -105,8 +116,8 @@ function sanitizeProject(raw: unknown, loaded: LoadedAudio | null): Project {
     lowPassSlope: [12, 24, 36, 48].includes(Number(rawFilters.lowPassSlope)) ? Number(rawFilters.lowPassSlope) : 24,
     fadeInSec: clamp(Number(rawFilters.fadeInSec ?? filterBase.fadeInSec), 0, 10),
     fadeOutSec: clamp(Number(rawFilters.fadeOutSec ?? filterBase.fadeOutSec), 0, 10),
-    trimStartSec: clamp(Number(rawFilters.trimStartSec ?? 0), 0, Math.max(0, base.durationSec - 0.2)),
-    trimEndSec: clamp(Number(rawFilters.trimEndSec ?? base.durationSec) || base.durationSec, 0.1, base.durationSec),
+    trimStartSec: trimStart,
+    trimEndSec: trimEnd,
     lowPassEnabled: rawFilters.lowPassEnabled ?? true,
     spectralCarve: Boolean(rawFilters.spectralCarve),
   };
@@ -133,6 +144,7 @@ function sanitizeProject(raw: unknown, loaded: LoadedAudio | null): Project {
     merged.logCompensate = Boolean(merged.logCompensate);
     merged.brushMask = typeof merged.brushMask === "string" ? merged.brushMask : "";
     merged.brushTool = merged.brushTool === "eraser" ? "eraser" : "brush";
+    merged.brushShape = ["free", "rect", "ellipse"].includes(merged.brushShape) ? merged.brushShape : "free";
     merged.brushSize = clamp(Number(merged.brushSize) || 22, 2, 72);
     merged.brushHardness = clamp(Number(merged.brushHardness ?? 0.65), 0, 1);
     merged.brushOpacity = clamp(Number(merged.brushOpacity ?? 0.9), 0.05, 1);
@@ -196,6 +208,7 @@ function chooseLayerPlacement(sampleRate: number, active: Layer, clipDuration: n
 }
 
 export default function App() {
+  const { t, language, setLanguage } = useI18n();
   const [loaded, setLoaded] = useState<LoadedAudio | null>(null);
   const [source, setSource] = useState<SavedSession["source"]>(null);
   const [display, setDisplay] = useState<DisplaySettings>({ ...DEFAULT_DISPLAY });
@@ -219,6 +232,7 @@ export default function App() {
   const [droneOpen, setDroneOpen] = useState(false);
   const [opening, setOpening] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [snapshotBusy, setSnapshotBusy] = useState(false);
   const [droneBusy, setDroneBusy] = useState(false);
   const [upsampling, setUpsampling] = useState(false);
   const [bannerDismissed, setBannerDismissed] = useState(false);
@@ -239,8 +253,8 @@ export default function App() {
   const clipDuration = useMemo(() => (loaded ? effectiveDuration(loaded, project.filters) : 0), [loaded, project.filters]);
   const activeLayer = useMemo(() => project.layers.find((l) => l.id === selectedLayerId) ?? project.layers[0] ?? null, [project.layers, selectedLayerId]);
   const safeSelectedId = activeLayer?.id ?? 0;
-  const handlePlayerError = useCallback((message: string) => addToast({ tone: "error", title: "Плеер", detail: message }), [addToast]);
-  const player = usePlayer({ meta: renderData?.meta ?? null, useCodec, codecPreset, onError: handlePlayerError });
+  const handlePlayerError = useCallback((message: string) => addToast({ tone: "error", title: t("Player"), detail: message }), [addToast, t]);
+  const player = usePlayer({ meta: renderData?.meta ?? null, useCodec, codecPreset, onError: handlePlayerError, t });
 
   const playerRef = useRef(player);
   playerRef.current = player;
@@ -260,6 +274,7 @@ export default function App() {
   const prevClipRef = useRef(0);
   const renderSeqRef = useRef(0);
   const sessionReadyRef = useRef(false);
+  const snapshotRef = useRef<(() => string | null) | null>(null);
 
   const patchDisplay = useCallback((patch: Partial<DisplaySettings>) => {
     setDisplay((prev) => ({ ...prev, ...patch }));
@@ -286,13 +301,13 @@ export default function App() {
     setPlotSize((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
   }, []);
 
-  const applyLoaded = useCallback((info: LoadedAudio, nextProject: Project, nextSource: SavedSession["source"], autoFit: boolean) => {
+  const applyLoaded = useCallback((info: LoadedAudio, nextProject: Project, nextSource: SavedSession["source"], autoFit: boolean, preserveDisplay = false) => {
     playerRef.current.stop();
     setLoaded(info);
     setSource(nextSource);
     history.reset(nextProject);
     setSelectedLayerId(nextProject.layers[0]?.id ?? null);
-    setDisplay({ ...DEFAULT_DISPLAY });
+    if (!preserveDisplay) setDisplay({ ...DEFAULT_DISPLAY });
     setUseCodec(false);
     setRenderData(null);
     setViewStart(0);
@@ -311,14 +326,14 @@ export default function App() {
 
   const handleOpenAudio = useCallback(async (preselectedPath?: string) => {
     if (!api.isTauriRuntime() && !preselectedPath) {
-      addToast({ tone: "error", title: "Нужен настольный клиент", detail: "Системный диалог доступен в приложении Tauri. Запустите SpectroStego." });
+      addToast({ tone: "error", title: t("Desktop app required"), detail: t("System dialogs are available in the desktop app. Launch SpectroStego.") });
       return;
     }
     let path = preselectedPath ?? null;
     try {
       if (!path) path = await api.openAudioDialog();
     } catch (error) {
-      showOpenError("Не удалось открыть диалог", error);
+      showOpenError(t("Could not open dialog"), error);
       return;
     }
     if (!path) return;
@@ -326,23 +341,29 @@ export default function App() {
     playerRef.current.stop();
     try {
       const info = await api.loadAudio(path);
-      const next = createDefaultProject(info);
-      applyLoaded(info, next, { kind: "file", path: info.path ?? path, upsampled: false }, true);
+      const preserveSettings = !loadedRef.current;
+      const next = preserveSettings ? sanitizeProject(projectRef.current, info) : createDefaultProject(info);
+      applyLoaded(info, next, { kind: "file", path: info.path ?? path, upsampled: false }, true, preserveSettings);
       addToast({
         tone: "success",
-        title: "Аудио загружено",
-        detail: `${info.name} · ${formatKHz(info.sampleRate)} · ${formatTime(info.durationSec, false)} · ${info.channels === 1 ? "моно" : "стерео"}`,
+        title: t("Audio loaded"),
+        detail: t("{name} · {sampleRate} · {duration} · {channels}", {
+          name: info.name,
+          sampleRate: formatKHz(info.sampleRate),
+          duration: formatTime(info.durationSec, false),
+          channels: info.channels === 1 ? t("mono") : t("stereo"),
+        }),
       });
     } catch (error) {
-      showOpenError("Не удалось загрузить аудио", error);
+      showOpenError(t("Could not load audio"), error);
     } finally {
       setOpening(false);
     }
-  }, [addToast, applyLoaded, showOpenError]);
+  }, [addToast, applyLoaded, showOpenError, t]);
 
   const handleGenerateDrone = useCallback(async () => {
     if (!api.isTauriRuntime()) {
-      addToast({ tone: "error", title: "Нужен настольный клиент", detail: "Генератор дрона работает в приложении Tauri." });
+      addToast({ tone: "error", title: t("Desktop app required"), detail: t("The drone generator is available in the desktop app.") });
       return;
     }
     setDroneBusy(true);
@@ -350,15 +371,25 @@ export default function App() {
     try {
       const params = { ...droneParams };
       const info = await api.generateDrone(params);
-      applyLoaded(info, createDefaultProject(info), { kind: "drone", params }, true);
+      const preserveSettings = !loadedRef.current;
+      const next = preserveSettings ? sanitizeProject(projectRef.current, info) : createDefaultProject(info);
+      applyLoaded(info, next, { kind: "drone", params }, true, preserveSettings);
       setDroneOpen(false);
-      addToast({ tone: "success", title: "Чистая подложка готова", detail: `${Math.round(params.baseHz)} Гц · ${formatTime(params.durationSec, false)} · ${formatKHz(info.sampleRate)}` });
+      addToast({
+        tone: "success",
+        title: t("Clean carrier ready"),
+        detail: t("{hz} Hz · {duration} · {sampleRate}", {
+          hz: Math.round(params.baseHz),
+          duration: formatTime(params.durationSec, false),
+          sampleRate: formatKHz(info.sampleRate),
+        }),
+      });
     } catch (error) {
-      showOpenError("Не удалось создать подложку", error);
+      showOpenError(t("Could not create carrier"), error);
     } finally {
       setDroneBusy(false);
     }
-  }, [addToast, applyLoaded, droneParams, showOpenError]);
+  }, [addToast, applyLoaded, droneParams, showOpenError, t]);
 
   const handleUpsample = useCallback(async () => {
     if (!loadedRef.current || upsampling) return;
@@ -373,19 +404,49 @@ export default function App() {
       setViewEnd(1);
       setFreqViewStart(0);
       setFreqViewEnd(1);
-      addToast({ tone: "success", title: "Частота поднята до 44 100 Гц", detail: "Сетка частот для слоёв расширена. Исходный файл на диске не изменён." });
+      addToast({
+        tone: "success",
+        title: t("Sample rate raised to 44.1 kHz"),
+        detail: t("The frequency grid for layers is wider. The source file on disk was not changed."),
+      });
     } catch (error) {
-      showOpenError("Апсемплинг не выполнен", error);
+      showOpenError(t("Upsampling failed"), error);
     } finally {
       setUpsampling(false);
     }
-  }, [addToast, showOpenError, upsampling]);
+  }, [addToast, showOpenError, t, upsampling]);
+
+  const handleSnapshot = useCallback(async () => {
+    const base = loadedRef.current;
+    if (!base || !renderDataRef.current) return;
+    if (!api.isTauriRuntime()) {
+      addToast({ tone: "error", title: t("Snapshot is available in the desktop app"), detail: t("Launch SpectroStego via Tauri.") });
+      return;
+    }
+    setSnapshotBusy(true);
+    try {
+      const stem = sourceStem(base.path, sourceStem(base.name, "spectro"));
+      const target = await api.chooseSnapshotPath(`${stem}_spectrogram.png`);
+      if (!target) return;
+      const dataUrl = snapshotRef.current?.();
+      if (!dataUrl) {
+        addToast({ tone: "warning", title: t("Spectrogram is not ready yet"), detail: t("Wait for the chart to update and try again.") });
+        return;
+      }
+      await api.savePngSnapshot(target, dataUrl);
+      addToast({ tone: "success", title: t("PNG snapshot saved"), detail: sourceStem(target, `${stem}_spectrogram.png`) });
+    } catch (error) {
+      showOpenError(t("Could not save snapshot"), error);
+    } finally {
+      setSnapshotBusy(false);
+    }
+  }, [addToast, showOpenError, t]);
 
   const finishImageImport = useCallback((path: string) => {
     const active = activeLayerRef.current;
     const base = loadedRef.current;
     if (!base) {
-      addToast({ tone: "info", title: "Сначала загрузите аудио", detail: "Затем вставьте картинку в слой." });
+      addToast({ tone: "info", title: t("Load audio first"), detail: t("Then insert an image into the layer.") });
       return;
     }
     if (active && active.kind === "image") {
@@ -395,11 +456,11 @@ export default function App() {
         if (layer) layer.imagePath = path;
         return draft;
       });
-      addToast({ tone: "info", title: "Картинка загружена", detail: "Пропорции подбираются под линейную шкалу." });
+      addToast({ tone: "info", title: t("Image loaded"), detail: t("Proportions are fitted to the linear scale.") });
       return;
     }
     if (projectRef.current.layers.length >= 5) {
-      addToast({ tone: "warning", title: "Все пять слоёв заняты", detail: "Выберите слой с типом «Картинка» или удалите другой слой." });
+      addToast({ tone: "warning", title: t("All five layers are in use"), detail: t("Select a layer of type Image or remove another layer.") });
       return;
     }
     const dur = effectiveDuration(base, projectRef.current.filters);
@@ -416,30 +477,30 @@ export default function App() {
       return draft;
     });
     setSelectedLayerId(id);
-    addToast({ tone: "info", title: "Картинка добавлена новым слоем", detail: "Пропорции подбираются автоматически." });
-  }, [addToast, history.commit]);
+    addToast({ tone: "info", title: t("Image added as a new layer"), detail: t("Proportions are fitted automatically.") });
+  }, [addToast, history.commit, t]);
 
   const handleOpenImage = useCallback(async () => {
     try {
       const path = await api.openImageDialog();
       if (path) finishImageImport(path);
     } catch (error) {
-      showOpenError("Не удалось выбрать изображение", error);
+      showOpenError(t("Could not select image"), error);
     }
-  }, [finishImageImport, showOpenError]);
+  }, [finishImageImport, showOpenError, t]);
 
   const handlePasteImage = useCallback(async () => {
     if (!loadedRef.current) {
-      addToast({ tone: "info", title: "Сначала загрузите аудио" });
+      addToast({ tone: "info", title: t("Load audio first") });
       return;
     }
     try {
       const path = await api.pasteImage();
       finishImageImport(path);
     } catch (error) {
-      addToast({ tone: "error", title: "Вставка изображения", detail: errorText(error) });
+      addToast({ tone: "error", title: t("Paste image"), detail: errorText(error) });
     }
-  }, [addToast, finishImageImport]);
+  }, [addToast, finishImageImport, t]);
 
   const updateLayer = useCallback((id: number, patch: Partial<Layer>, coalesceKey?: string) => {
     history.commit((draft) => {
@@ -489,7 +550,7 @@ export default function App() {
     const dur = effectiveDuration(base, projectRef.current.filters);
     const id = Math.max(0, ...projectRef.current.layers.map((l) => l.id)) + 1;
     const layer = makeLayer(id, base.sampleRate, dur, "text");
-    layer.name = `Слой ${String(id).padStart(2, "0")}`;
+    layer.name = `Layer ${String(id).padStart(2, "0")}`;
     layer.text = `KEY ${String(id).padStart(2, "0")}`;
     layer.fontSize = 108;
     Object.assign(layer, chooseLayerPlacement(base.sampleRate, active, dur));
@@ -533,12 +594,16 @@ export default function App() {
     const layer = activeLayerRef.current;
     const meta = renderDataRef.current?.meta;
     if (!layer || !meta) {
-      addToast({ tone: "info", title: "Пропорции ещё рассчитываются", detail: "Дождитесь первого рендера слоя и повторите." });
+      addToast({ tone: "info", title: t("Proportions are still being calculated"), detail: t("Wait for the layer's first render and try again.") });
       return;
     }
     const raster = meta.layerRasters.find((r) => r.layerId === layer.id);
     if (!raster) {
-      addToast({ tone: "warning", title: "У слоя нет растра", detail: "Проверьте предупреждения: возможно, изображение не загружено или шрифт не содержит глифов." });
+      addToast({
+        tone: "warning",
+        title: t("The layer has no raster"),
+        detail: t("Check the warnings: the image may not be loaded or the font may lack glyphs."),
+      });
       return;
     }
     const durationSec = computeAutoDuration(layer, raster, meta.durationSec, meta.nyquistHz, plotSizeRef.current.w, plotSizeRef.current.h);
@@ -547,16 +612,28 @@ export default function App() {
       if (target) target.durationSec = durationSec;
       return draft;
     });
-    addToast({ tone: "info", title: "Пропорции подобраны", detail: `Длительность слоя: ${durationSec.toFixed(2)} с. Ширина и высота рисунка на линейной шкале теперь согласованы.` });
-  }, [addToast, history.commit]);
+    addToast({
+      tone: "info",
+      title: t("Proportions fitted"),
+      detail: t("Layer duration: {duration} s. The drawing's width and height are now matched on the linear scale.", { duration: durationSec.toFixed(2) }),
+    });
+  }, [addToast, history.commit, t]);
 
   const handleModeChange = useCallback((mode: PlaybackMode) => {
     playerRef.current.setMode(mode);
     if (mode !== "mix") setUseCodec(false);
   }, []);
   const handleOpenHelp = useCallback(() => {
-    api.openHelpWindow().catch((error) => showOpenError("Не удалось открыть справку", error));
-  }, [showOpenError]);
+    api.openHelpWindow(language).catch((error) => showOpenError(t("Could not open help"), error));
+  }, [language, showOpenError, t]);
+
+  useEffect(() => {
+    api.syncHelpLanguage(language).catch(() => undefined);
+  }, [language]);
+
+  useEffect(() => {
+    document.title = t("SpectroStego · spectral steganography");
+  }, [t]);
 
   // Первичная загрузка шрифтов.
   useEffect(() => {
@@ -567,10 +644,10 @@ export default function App() {
     }
     api.getFonts()
       .then((result) => { if (alive) setFonts(result); })
-      .catch((error) => { if (alive) addToast({ tone: "warning", title: "Системные шрифты недоступны", detail: errorText(error) }); })
+      .catch((error) => { if (alive) addToast({ tone: "warning", title: t("System fonts are unavailable"), detail: errorText(error) }); })
       .finally(() => { if (alive) setFontsLoading(false); });
     return () => { alive = false; };
-  }, [addToast]);
+  }, [addToast, t]);
 
   // Восстановление сессии при запуске.
   useEffect(() => {
@@ -582,6 +659,8 @@ export default function App() {
         if (!raw) return;
         const session = JSON.parse(raw) as SavedSession;
         if (!session || session.version !== 1) return;
+        const savedLanguage = normalizeLanguage(session.language);
+        if (savedLanguage) setLanguage(savedLanguage);
         setDisplay(sanitizeDisplay(session.display));
         setDroneParams({ ...DEFAULT_DRONE, ...(session.droneParams ?? {}) });
         if (!session.source) {
@@ -610,23 +689,32 @@ export default function App() {
           pendingAutoFitRef.current = false;
           addToast({
             tone: "info",
-            title: "Сессия восстановлена",
-            detail: session.source.kind === "file" ? info.name : "Чистая саб-бас подложка",
+            title: t("Session restored"),
+            detail: session.source.kind === "file" ? info.name : t("Clean sub-bass carrier"),
           });
         } catch (error) {
           if (!cancelled) {
             setDisplay(sanitizeDisplay(session.display));
+            const fallback = sanitizeProject(session.project, null);
+            history.reset(fallback);
+            setSource(null);
+            setSelectedLayerId(
+              session.selectedLayerId && fallback.layers.some((l) => l.id === session.selectedLayerId)
+                ? session.selectedLayerId
+                : fallback.layers[0]?.id ?? null,
+            );
+            pendingAutoFitRef.current = false;
             addToast({
-              tone: "warning",
-              title: "Сессия сохранена, но подложка не восстановилась",
-              detail: `${errorText(error)}. Загрузите аудио заново, настройки проекта останутся в файле сессии.`,
+              tone: "info",
+              title: t("Session source file is unavailable"),
+              detail: t("Project settings were preserved. Load the audio again."),
             });
           }
         } finally {
           if (!cancelled) setRestoring(false);
         }
       } catch (error) {
-        if (!cancelled) addToast({ tone: "warning", title: "Не удалось прочитать сохранённую сессию", detail: errorText(error) });
+        if (!cancelled) addToast({ tone: "warning", title: t("Could not read the saved session"), detail: errorText(error) });
       } finally {
         sessionReadyRef.current = true;
       }
@@ -640,14 +728,14 @@ export default function App() {
     if (!sessionReadyRef.current || restoring) return;
     const timer = window.setTimeout(() => {
       try {
-        const session: SavedSession = { version: 1, project, display, selectedLayerId, droneParams, source };
+        const session: SavedSession = { version: 1, project, display, selectedLayerId, droneParams, source, language };
         window.localStorage.setItem(SESSION_KEY, JSON.stringify(session));
       } catch {
         // localStorage может быть переполнен или запрещён: сессия не критична для работы.
       }
     }, 280);
     return () => window.clearTimeout(timer);
-  }, [project, display, selectedLayerId, droneParams, source, restoring]);
+  }, [project, display, selectedLayerId, droneParams, source, restoring, language]);
 
   // Дебаунс + отмена устаревших фоновых рендеров.
   useEffect(() => {
@@ -678,18 +766,18 @@ export default function App() {
         setRendering(false);
         if (useCodec && data.meta.activePreview !== "codec") {
           const warn = data.meta.warnings.find((w) => w.startsWith("Codec Preview"));
-          addToast({ tone: "warning", title: "Codec Preview не сработал", detail: warn ?? "Не удалось получить сжатый предпросмотр." });
+          addToast({ tone: "warning", title: t("Codec Preview failed"), detail: warn ? localizeBackend(warn) : t("Could not produce a compressed preview.") });
         }
       } catch (error) {
         if (seq !== renderSeqRef.current) return;
         const text = errorText(error);
         if (text === "cancelled" || text.includes("cancelled")) return;
         setRendering(false);
-        addToast({ tone: "error", title: "Ошибка рендера", detail: text });
+        addToast({ tone: "error", title: t("Render error"), detail: text });
       }
     }, 75);
     return () => window.clearTimeout(timer);
-  }, [loaded, project, display.fftSize, display.windowKind, viewStart, viewEnd, display.split, plotSize.w, useCodec, codecPreset, addToast]);
+  }, [loaded, project, display.fftSize, display.windowKind, viewStart, viewEnd, display.split, plotSize.w, useCodec, codecPreset, addToast, t]);
 
   // Авто-пропорции после первого рендера нового слоя или подложки.
   useEffect(() => {
@@ -763,11 +851,11 @@ export default function App() {
       const target = path.toLowerCase().endsWith(".json") ? path : `${path}.json`;
       const preset: PresetFile = { app: "SpectroStego", version: 1, project: projectRef.current, display: displayRef.current, droneParams };
       await api.saveTextFile(target, JSON.stringify(preset, null, 2));
-      addToast({ tone: "success", title: "Пресет сохранён", detail: sourceStem(target, "spectrostego-preset.json") });
+      addToast({ tone: "success", title: t("Preset saved"), detail: sourceStem(target, "spectrostego-preset.json") });
     } catch (error) {
-      showOpenError("Не удалось сохранить пресет", error);
+      showOpenError(t("Could not save preset"), error);
     }
-  }, [addToast, droneParams, showOpenError]);
+  }, [addToast, droneParams, showOpenError, t]);
 
   const handleLoadPreset = useCallback(async () => {
     try {
@@ -776,7 +864,7 @@ export default function App() {
       const text = await api.readTextFile(path);
       const preset = JSON.parse(text) as PresetFile;
       if (!preset || preset.app !== "SpectroStego" || !preset.project || !Array.isArray(preset.project.layers)) {
-        throw new Error("Это не файл пресета SpectroStego.");
+        throw new Error(t("This is not a SpectroStego preset file."));
       }
       const restored = sanitizeProject(preset.project, loadedRef.current);
       history.reset(restored);
@@ -790,17 +878,24 @@ export default function App() {
       setUseCodec(false);
       playerRef.current.stop();
       pendingAutoFitRef.current = false;
-      addToast({ tone: "success", title: "Пресет загружен", detail: `${restored.layers.length} слоёв · ${restored.filters.lowPassEnabled ? formatKHz(restored.filters.lowPassHz) : "ФНЧ выкл."}` });
+      addToast({
+        tone: "success",
+        title: t("Preset loaded"),
+        detail: t("{layers} layers · {lowPass}", {
+          layers: restored.layers.length,
+          lowPass: restored.filters.lowPassEnabled ? formatKHz(restored.filters.lowPassHz) : t("Low-Pass off"),
+        }),
+      });
     } catch (error) {
-      showOpenError("Не удалось загрузить пресет", error);
+      showOpenError(t("Could not load preset"), error);
     }
-  }, [addToast, history.reset, showOpenError]);
+  }, [addToast, history.reset, showOpenError, t]);
 
   const runExport = useCallback(async (settings: ExportSettings) => {
     const base = loadedRef.current;
     if (!base) return false;
     if (!api.isTauriRuntime()) {
-      addToast({ tone: "error", title: "Экспорт доступен в настольном приложении", detail: "Запустите SpectroStego через Tauri." });
+      addToast({ tone: "error", title: t("Export is available in the desktop app"), detail: t("Launch SpectroStego via Tauri.") });
       return false;
     }
     setExporting(true);
@@ -820,22 +915,32 @@ export default function App() {
       setExportOpen(false);
       const metaNote = settings.stripMetadata
         ? sandboxTags.length > 0
-          ? `Теги исходника удалены · пользовательских тегов: ${sandboxTags.length}`
-          : "Все метаданные удалены"
-        : `Метаданные исходника сохранены${sandboxTags.length ? ` · переопределено тегов: ${sandboxTags.length}` : ""}`;
+          ? t("Source tags removed · user tags: {count}", { count: sandboxTags.length })
+          : t("All metadata removed")
+        : sandboxTags.length > 0
+          ? t("Source metadata preserved · overridden tags: {count}", { count: sandboxTags.length })
+          : t("Source metadata preserved");
       addToast({
         tone: "success",
-        title: `${result.format.toUpperCase()} готов`,
-        detail: `${sourceStem(result.path, "mix")} · ${formatKHz(result.sampleRate)} · ${result.bitDepth} бит · ${formatBytes(result.fileBytes)} · пик ${signed(result.peakDb, 2)} dBFS · ${bypassPayload ? "чистая подложка, Bypass · " : ""}${metaNote}`,
+        title: t("{format} ready", { format: result.format.toUpperCase() }),
+        detail: [
+          sourceStem(result.path, "mix"),
+          formatKHz(result.sampleRate),
+          t("{bits}-bit", { bits: result.bitDepth }),
+          formatBytes(result.fileBytes),
+          t("peak {peak} dBFS", { peak: signed(result.peakDb, 2) }),
+          ...(bypassPayload ? [t("clean carrier, Bypass")] : []),
+          metaNote,
+        ].join(" · "),
       });
       return true;
     } catch (error) {
-      showOpenError("Экспорт не выполнен", error);
+      showOpenError(t("Export failed"), error);
       return false;
     } finally {
       setExporting(false);
     }
-  }, [addToast, showOpenError]);
+  }, [addToast, showOpenError, t]);
 
   const dragHandlerRef = useRef<(paths: string[]) => void>(() => undefined);
   dragHandlerRef.current = (paths: string[]) => {
@@ -847,7 +952,11 @@ export default function App() {
     } else if (IMAGE_EXTENSIONS.includes(ext)) {
       finishImageImport(path);
     } else {
-      addToast({ tone: "warning", title: "Файл не поддерживается", detail: "Перетащите аудио (FLAC, WAV, MP3, M4A, OGG) или изображение (PNG, JPG, WEBP)." });
+      addToast({
+        tone: "warning",
+        title: t("Unsupported file"),
+        detail: t("Drop audio (FLAC, WAV, MP3, M4A, OGG) or an image (PNG, JPG, WEBP)."),
+      });
     }
   };
 
@@ -934,8 +1043,8 @@ export default function App() {
           <div className="upsample-banner long-track-banner" role="status">
             <span className="banner-icon"><Icon name="info" size={17} /></span>
             <div className="banner-copy">
-              <strong>Трек длиннее 5 минут: {formatTime(loaded.durationSec, false)}.</strong>
-              <span>Для длинных треков расходуется больше памяти на спектрограмму и экспорт. Можно сразу обрезать рабочий фрагмент до первых 5 минут, исходный файл не изменится.</span>
+              <strong>{t("Track longer than 5 minutes: {duration}.", { duration: formatTime(loaded.durationSec, false) })}</strong>
+              <span>{t("Long tracks use more memory for the spectrogram and export. You can trim the working range to the first 5 minutes; the source file will not change.")}</span>
             </div>
             <button
               type="button"
@@ -943,12 +1052,16 @@ export default function App() {
               onClick={() => {
                 updateFilters({ trimStartSec: 0, trimEndSec: 300 });
                 setLongTrackDismissed(true);
-                addToast({ tone: "info", title: "Рабочий фрагмент сокращён до 5 минут", detail: "Границы можно изменить в разделе «Подложка: фильтры и фейды»." });
+                addToast({
+                  tone: "info",
+                  title: t("Working range trimmed to 5 minutes"),
+                  detail: t("You can change the boundaries in the Carrier: filters and fades section."),
+                });
               }}
             >
-              Обрезать до 5 минут
+              {t("Trim to 5 minutes")}
             </button>
-            <button type="button" className="btn btn-quiet btn-small" onClick={() => setLongTrackDismissed(true)}>Оставить весь трек</button>
+            <button type="button" className="btn btn-quiet btn-small" onClick={() => setLongTrackDismissed(true)}>{t("Keep the full track")}</button>
           </div>
         )}
         {loaded.suggestUpsample && !bannerDismissed && loaded.sourceKind !== "drone" && (
@@ -957,21 +1070,21 @@ export default function App() {
             <div className="banner-copy">
               <strong>
                 {loaded.sampleRate < 44100
-                  ? `Низкая частота: ${formatKHz(loaded.sampleRate)}. Верхний диапазон недоступен для слоёв.`
-                  : `Выше ~${formatKHz(loaded.estimatedCutoffHz)} спектр почти пуст, как у старого MP3.`}
+                  ? t("Low sample rate: {rate}. The upper range is unavailable for layers.", { rate: formatKHz(loaded.sampleRate) })
+                  : t("Above about {cutoff} the spectrum is almost empty, as with an old MP3.", { cutoff: formatKHz(loaded.estimatedCutoffHz) })}
               </strong>
               <span>
                 {loaded.sampleRate < 44100
-                  ? `Рекомендуем апсемплинг до 44 100 Гц перед встраиванием. Он не вернёт потерянные частоты, но расширит безопасную сетку до ${formatKHz(44100 / 2 - 500)}.`
-                  : "Верхняя полоса уже потеряна в исходнике. Апсемплинг её не восстановит; для слоёв доступна только оставшаяся часть спектра."}
+                  ? t("Upsampling to 44.1 kHz before embedding is recommended. It will not restore lost frequencies, but it extends the safe grid to {limit}.", { limit: formatKHz(44100 / 2 - 500) })
+                  : t("The upper band is already lost in the source. Upsampling will not restore it; only the remaining spectrum is available for layers.")}
               </span>
             </div>
             {loaded.sampleRate < 44100 && (
               <button type="button" className="btn btn-secondary btn-small" onClick={handleUpsample} disabled={upsampling}>
-                {upsampling ? "Апсемплирую…" : "Апсемплировать до 44 100 Гц"}
+                {upsampling ? t("Upsampling…") : t("Upsample to 44.1 kHz")}
               </button>
             )}
-            <IconButton icon="close" label="Скрыть предупреждение" onClick={() => setBannerDismissed(true)} />
+            <IconButton icon="close" label={t("Hide warning")} onClick={() => setBannerDismissed(true)} />
           </div>
         )}
         <CanvasPanel
@@ -992,6 +1105,7 @@ export default function App() {
           onFreqViewChange={handleFreqViewChange}
           onResetView={resetView}
           onSpaceTap={player.togglePlay}
+          snapshotRef={snapshotRef}
           onPlotSizeChange={handlePlotSizeChange}
           onSelectLayer={setSelectedLayerId}
           onUpdateLayer={updateLayer}
@@ -1029,8 +1143,8 @@ export default function App() {
   ) : restoring ? (
     <main className="restoring-state" role="status">
       <div className="restoring-mark" aria-hidden="true"><i /><i /><i /><i /><i /></div>
-      <strong>Восстанавливаю сессию…</strong>
-      <span>Проверяю подложку и настройки последнего проекта.</span>
+      <strong>{t("Restoring session…")}</strong>
+      <span>{t("Checking the carrier and settings of the last project.")}</span>
     </main>
   ) : (
     <div className="workspace empty-workspace">
@@ -1054,11 +1168,13 @@ export default function App() {
         onRedo={history.redo}
         onModeChange={handleModeChange}
         onOpenHelp={handleOpenHelp}
+        onSnapshot={() => void handleSnapshot()}
+        snapshotBusy={snapshotBusy}
       />
       {workspace}
       {dragActive && loaded && (
         <div className="drop-overlay" aria-hidden="true">
-          <div><Icon name="upload" size={26} /><strong>Отпустите файл</strong><span>Аудио заменит подложку. Картинка попадёт в активный слой или создаст новый.</span></div>
+          <div><Icon name="upload" size={26} /><strong>{t("Drop the file")}</strong><span>{t("Audio will replace the carrier. An image will go into the active layer or create a new one.")}</span></div>
         </div>
       )}
 

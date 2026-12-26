@@ -1,6 +1,7 @@
 export type PayloadKind = "text" | "image" | "qr" | "morse" | "brush" | "none";
 export type ActivePayloadKind = Exclude<PayloadKind, "none">;
 export type BrushTool = "brush" | "eraser";
+export type BrushShape = "free" | "rect" | "ellipse";
 export type CodecPresetId = "mp3_128" | "mp3_64" | "cutoff_16k" | "cutoff_14k";
 
 export interface Layer {
@@ -25,6 +26,7 @@ export interface Layer {
   logCompensate: boolean;
   brushMask: string;
   brushTool: BrushTool;
+  brushShape: BrushShape;
   brushSize: number;
   brushHardness: number;
   brushOpacity: number;
@@ -216,6 +218,7 @@ export interface SavedSession {
     | { kind: "file"; path: string; upsampled: boolean }
     | { kind: "drone"; params: DroneParams }
     | null;
+  language?: string;
 }
 
 export interface PresetFile {

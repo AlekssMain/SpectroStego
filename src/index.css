@@ -334,6 +334,49 @@ button {
   margin-right: 3px;
 }
 
+.lang-switch {
+  height: 32px;
+  display: inline-flex;
+  flex-shrink: 0;
+  border: 1px solid #27313e;
+  border-radius: var(--radius-sm);
+  background: #11161d;
+  overflow: hidden;
+}
+
+.lang-switch button {
+  width: 27px;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #8f9aaa;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.lang-switch button + button {
+  border-left: 1px solid #222b36;
+}
+
+.lang-switch button:hover {
+  color: var(--text);
+  background: #1a2029;
+}
+
+.lang-switch button.is-active {
+  color: var(--accent-soft);
+  background: rgba(245, 158, 11, 0.13);
+}
+
+.lang-switch button:focus-visible {
+  outline: 2px solid var(--accent-soft);
+  outline-offset: -2px;
+}
+
 .icon-btn {
   width: 32px;
   height: 32px;
@@ -1476,6 +1519,17 @@ button {
 
 .brush-clear-row {
   display: flex;
+}
+
+.brush-shape-tabs {
+  width: 100%;
+}
+
+.brush-shape-tabs button {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 0 4px;
+  font-size: 9.5px;
 }
 
 .field-block {
@@ -2861,6 +2915,30 @@ input[type="range"]::-moz-range-thumb {
   }
 }
 
+@media (max-width: 1400px) {
+  .history-actions {
+    display: none;
+  }
+  .topbar {
+    gap: 10px;
+  }
+}
+
+@media (max-width: 1320px) {
+  .snapshot-btn {
+    width: 32px;
+    padding: 0;
+  }
+  .snapshot-btn span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+}
+
 @media (max-width: 1120px) {
   .history-actions {
     display: none;
@@ -3028,6 +3106,12 @@ input[type="range"]::-moz-range-thumb {
   .transport-play {
     width: 44px;
     height: 44px;
+  }
+  .lang-switch {
+    height: 44px;
+  }
+  .lang-switch button {
+    width: 32px;
   }
   .input,
   .text-input,

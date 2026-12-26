@@ -2,12 +2,15 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { CodecPresetId, PlaybackMode, RenderMeta } from "../types";
 import { clamp } from "../lib/defaults";
 import { getPlayback } from "../lib/api";
+import type { Translator } from "../i18n";
+import { localizeBackend } from "../i18n/backend";
 
 interface PlayerOptions {
   meta: RenderMeta | null;
   useCodec: boolean;
   codecPreset: CodecPresetId;
   onError: (message: string) => void;
+  t: Translator;
 }
 
 export interface PreviewPlayer {
@@ -27,7 +30,7 @@ export interface PreviewPlayer {
   getTime: () => number;
 }
 
-export function usePlayer({ meta, useCodec, codecPreset, onError }: PlayerOptions): PreviewPlayer {
+export function usePlayer({ meta, useCodec, codecPreset, onError, t }: PlayerOptions): PreviewPlayer {
   const [playing, setPlaying] = useState(false);
   const [loading, setLoading] = useState(false);
   const [duration, setDuration] = useState(0);
@@ -115,7 +118,7 @@ export function usePlayer({ meta, useCodec, codecPreset, onError }: PlayerOption
     try {
       src.start(0, start);
     } catch {
-      onErrorRef.current("Не удалось запустить воспроизведение. Нажмите Play ещё раз.");
+      onErrorRef.current(t("Could not start playback. Press Play again."));
       return;
     }
     sourceRef.current = src;
@@ -125,7 +128,7 @@ export function usePlayer({ meta, useCodec, codecPreset, onError }: PlayerOption
     playingRef.current = true;
     setPlaying(true);
     setClockVersion((v) => v + 1);
-  }, [detachSource]);
+  }, [detachSource, t]);
 
   // Подготовка PCM-буфера при смене микса, режима Solo/Bypass или Codec Preview.
   useEffect(() => {
@@ -171,10 +174,10 @@ export function usePlayer({ meta, useCodec, codecPreset, onError }: PlayerOption
       } catch (error) {
         if (seq !== fetchSeq.current) return;
         setLoading(false);
-        onErrorRef.current(`Не удалось подготовить звук для плеера: ${String(error)}`);
+        onErrorRef.current(t("Could not prepare audio for the player: {error}", { error: localizeBackend(String(error)) }));
       }
     })();
-  }, [meta, mode, useCodec, codecPreset, ensureContext, computeTime, restartFrom, detachSource]);
+  }, [meta, mode, useCodec, codecPreset, ensureContext, computeTime, restartFrom, detachSource, t]);
 
   useEffect(() => {
     return () => {
@@ -209,13 +212,13 @@ export function usePlayer({ meta, useCodec, codecPreset, onError }: PlayerOption
 
   const play = useCallback(() => {
     if (!bufferRef.current) {
-      if (!loading) onErrorRef.current("Звук ещё готовится. Попробуйте через мгновение.");
+      if (!loading) onErrorRef.current(t("The audio is still being prepared. Try again in a moment."));
       return;
     }
     let start = clamp(timeRef.current, 0, bufferRef.current.duration);
     if (!loopRef.current && start >= bufferRef.current.duration - 0.01) start = 0;
     restartFrom(start);
-  }, [loading, restartFrom]);
+  }, [loading, restartFrom, t]);
 
   const togglePlay = useCallback(() => {
     if (playingRef.current) pause();

@@ -1,3 +1,5 @@
+use tauri::Manager;
+
 pub mod audio;
 pub mod commands;
 pub mod dsp;
@@ -24,7 +26,14 @@ pub fn run() {
             commands::read_text_file,
             commands::cancel_render,
             commands::open_help_window,
+            commands::sync_help_language,
+            commands::save_png_snapshot,
         ])
+        .on_window_event(|window, event| {
+            if window.label() == "main" && matches!(event, tauri::WindowEvent::CloseRequested { .. }) {
+                window.app_handle().exit(0);
+            }
+        })
         .run(tauri::generate_context!())
         .expect("Не удалось запустить SpectroStego");
 }

@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { IconButton } from "./controls";
+import { useI18n } from "../i18n";
 
 export function Modal({
   open,
@@ -21,6 +22,7 @@ export function Modal({
   closeDisabled?: boolean;
   footer?: ReactNode;
 }) {
+  const { t } = useI18n();
   const titleId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef(onClose);
@@ -96,7 +98,7 @@ export function Modal({
             <h2 id={titleId}>{title}</h2>
             {subtitle && <p>{subtitle}</p>}
           </div>
-          <IconButton icon="close" label="Закрыть окно" onClick={onClose} disabled={closeDisabled} />
+          <IconButton icon="close" label={t("Close window")} onClick={onClose} disabled={closeDisabled} />
         </header>
         <div className="modal-body">{children}</div>
         {footer && <footer className="modal-foot">{footer}</footer>}

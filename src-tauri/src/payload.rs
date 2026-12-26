@@ -102,7 +102,7 @@ fn system_fonts() -> &'static Vec<FontInfo> {
         for dir in dirs {
             collect_fonts(&dir, &mut out, &mut seen, 0);
         }
-        out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+        out.sort_by_key(|a| a.name.to_lowercase());
         out
     })
 }
@@ -569,6 +569,15 @@ fn apply_flips(raster: &mut Raster, flip_h: bool, flip_v: bool) {
     }
 }
 
+pub fn is_empty_content(layer: &Layer) -> bool {
+    match layer.kind {
+        PayloadKind::Text | PayloadKind::Qr | PayloadKind::Morse => layer.text.trim().is_empty(),
+        PayloadKind::Brush => layer.brush_mask.trim().is_empty(),
+        PayloadKind::None => true,
+        PayloadKind::Image => false,
+    }
+}
+
 pub fn build_raster(layer: &Layer) -> Result<Raster> {
     let mut raster = match layer.kind {
         PayloadKind::Text => rasterize_text(layer)?,
@@ -678,5 +687,36 @@ mod tests {
         let mut layer = Layer::new_text(1);
         layer.kind = PayloadKind::None;
         assert!(build_raster(&layer).is_err());
+    }
+
+    #[test]
+    fn empty_content_is_detected_for_text_qr_morse_and_brush() {
+        let mut layer = Layer::new_text(1);
+        layer.text = " \n\t ".into();
+        assert!(is_empty_content(&layer));
+        layer.kind = PayloadKind::Qr;
+        assert!(is_empty_content(&layer));
+        layer.kind = PayloadKind::Morse;
+        assert!(is_empty_content(&layer));
+        layer.text = "A".into();
+        assert!(!is_empty_content(&layer));
+        layer.kind = PayloadKind::Brush;
+        assert!(is_empty_content(&layer));
+        layer.brush_mask = base64::engine::general_purpose::STANDARD.encode(vec![1_u8; BRUSH_WIDTH * BRUSH_HEIGHT]);
+        assert!(!is_empty_content(&layer));
+    }
+
+    #[test]
+    fn qr_encodes_utf8_and_limits_data_by_bytes() {
+        let text = "Привет, мир! ".repeat(60);
+        let raster = rasterize_qr(&text).unwrap();
+        assert_eq!(raster.width, raster.height);
+        assert!(raster.data.iter().any(|v| *v > 0.9));
+
+        let valid = "a".repeat(1800);
+        assert!(rasterize_qr(&valid).is_ok());
+        let oversized = "я".repeat(901);
+        let error = rasterize_qr(&oversized).unwrap_err().to_string();
+        assert!(error.contains("1800"));
     }
 }
