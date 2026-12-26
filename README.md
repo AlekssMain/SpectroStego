@@ -74,7 +74,7 @@ Linux builds use WebKitGTK 4.1 and GTK 3. The runtime libraries are normally ins
 
 ### macOS
 
-The release page provides `.dmg` and archived `.app` artifacts for the listed architecture. Open the DMG and copy the application to Applications. Builds are not signed or notarized; macOS may require opening the application from the context menu on first launch.
+Prebuilt macOS artifacts are not provided in this release. Use the source build instructions below to produce the `.app` and `.dmg`. Builds are not signed or notarized; macOS may require opening the application from the context menu on first launch.
 
 ## Build from source
 
@@ -206,7 +206,7 @@ cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets
 
 ## Release automation
 
-The workflow [.github/workflows/release.yml](.github/workflows/release.yml) runs on a `v*` tag. It builds the application in a matrix for Windows x64, Ubuntu 22.04 and both macOS architectures, runs the core tests, and uses `tauri-apps/tauri-action@v0` to attach the results to a GitHub release. The Windows job builds the unbundled portable executable; the other jobs build their normal Tauri packages.
+The workflow [.github/workflows/release.yml](.github/workflows/release.yml) runs on a `v*` tag. It builds the application in a matrix for Windows x64 and Ubuntu 22.04, runs the core tests, and uses `tauri-apps/tauri-action@v0` to attach the results to a GitHub release. The Windows job builds the unbundled portable executable; the Linux job builds the standard Tauri packages.
 
 The workflow derives `--remap-path-prefix` flags for the workspace, user home, Cargo home, rustup home and temporary directory through [scripts/set-remap-env.mjs](scripts/set-remap-env.mjs) before compiling. The flags are applied through Cargo's build environment so that build outputs do not embed machine-specific paths. The Windows release build script applies the same mapping through Cargo's encoded `CARGO_ENCODED_RUSTFLAGS` variable.
 

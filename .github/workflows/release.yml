@@ -22,12 +22,6 @@ jobs:
           - platform: ubuntu-22.04
             args: ""
             plainBinary: false
-          - platform: macos-15-intel
-            args: "--target aarch64-apple-darwin"
-            plainBinary: false
-          - platform: macos-15-intel
-            args: "--target x86_64-apple-darwin"
-            plainBinary: false
     runs-on: ${{ matrix.platform }}
     steps:
       - uses: actions/checkout@v4
@@ -38,8 +32,6 @@ jobs:
           cache: npm
 
       - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.platform == 'macos-15-intel' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -71,7 +63,7 @@ jobs:
         with:
           tagName: ${{ github.ref_name }}
           releaseName: SpectroStego ${{ github.ref_name }}
-          releaseBody: "Automated build of SpectroStego ${{ github.ref_name }}. Windows: portable x64 executable. Linux: packages from Ubuntu 22.04. macOS: application and DMG for the listed architecture."
+          releaseBody: "Automated build of SpectroStego ${{ github.ref_name }}. Windows: portable x64 executable. Linux: packages from Ubuntu 22.04."
           releaseDraft: false
           prerelease: false
           includeUpdaterJson: false
