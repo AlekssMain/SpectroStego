@@ -12,6 +12,7 @@ export function ExportModal({
   loaded,
   meta,
   exporting,
+  bypassActive,
   onClose,
   onSettingsChange,
   onExport,
@@ -21,6 +22,7 @@ export function ExportModal({
   loaded: LoadedAudio | null;
   meta: RenderMeta | null;
   exporting: boolean;
+  bypassActive: boolean;
   onClose: () => void;
   onSettingsChange: (settings: ExportSettings) => void;
   onExport: (settings: ExportSettings) => Promise<boolean>;
@@ -33,11 +35,18 @@ export function ExportModal({
   const suggested = `${sourceStem(loaded?.path, loaded?.name ? sourceStem(loaded.name, "spectro") : "spectro")}_encoded.${settings.format}`;
   const change = (patch: Partial<ExportSettings>) => onSettingsChange({ ...settings, ...patch });
   const approximateBytes = meta ? Math.round(meta.durationSec * settings.sampleRate * 2 * (settings.bitDepth / 8) * (settings.format === "flac" ? 0.62 : 1)) : 0;
+  const activeLayers = project.layers.filter((l) => l.kind !== "none" && !l.muted).length;
   return (
     <Modal
       open={open}
       title="Экспорт микса"
-      subtitle="Готовый файл содержит подложку, все активные слои и мягкий лимитер."
+      subtitle={
+        bypassActive
+          ? "Bypass активен: экспортируется обработанная подложка без встроенных слоёв."
+          : activeLayers === 0
+            ? "Активных слоёв нет: экспортируется чистая обработанная подложка."
+            : "Готовый файл содержит подложку, все активные слои и мягкий лимитер."
+      }
       onClose={onClose}
       width={640}
       closeDisabled={exporting}
@@ -67,6 +76,18 @@ export function ExportModal({
       }
     >
       <div className="export-form">
+        {bypassActive && (
+          <div className="inline-notice" role="status">
+            <Icon name="mute" size={16} />
+            <span>Bypass активен: будет экспортирована только обработанная подложка без слоёв. Выключите Bypass, чтобы экспортировать микс.</span>
+          </div>
+        )}
+        {!bypassActive && activeLayers === 0 && (
+          <div className="inline-notice" role="status">
+            <Icon name="info" size={16} />
+            <span>Активных слоёв нет: будет экспортирована чистая обработанная подложка.</span>
+          </div>
+        )}
         <section>
           <h3>Формат и качество</h3>
           <div className="form-grid-3">

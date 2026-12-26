@@ -49,6 +49,7 @@ export function Inspector({
   onAutoProportion,
   onOpenImage,
   onPasteImage,
+  onOpenDrone,
   onSavePreset,
   onLoadPreset,
 }: {
@@ -66,12 +67,13 @@ export function Inspector({
   onUpdateLayer: (id: number, patch: Partial<Layer>, coalesceKey?: string) => void;
   onChangeKind: (id: number, kind: PayloadKind) => void;
   onFiltersChange: (patch: Partial<CarrierFilters>, coalesceKey?: string) => void;
-  onSynthChange: (patch: Partial<Pick<Project, "payloadGainDb" | "stereoWidth">>, coalesceKey?: string) => void;
+  onSynthChange: (patch: Partial<Pick<Project, "payloadGainDb" | "stereoWidth" | "carrierGainDb">>, coalesceKey?: string) => void;
   onExportSettingsChange: (settings: ExportSettings, coalesceKey?: string) => void;
   onBeginGesture: () => void;
   onAutoProportion: () => void;
   onOpenImage: () => void;
   onPasteImage: () => void;
+  onOpenDrone: () => void;
   onSavePreset: () => void;
   onLoadPreset: () => void;
 }) {
@@ -184,18 +186,49 @@ export function Inspector({
           </div>
           <div className="placement-foot">
             <span className="hint">Тяните рамку на графике. Shift: шаг 0.1×.</span>
-            <button type="button" className="btn btn-quiet btn-small" onClick={onAutoProportion} title="Подобрать длительность так, чтобы пропорции рисунка на линейной спектрограмме были близки к исходным">
+            <button type="button" className="btn btn-quiet btn-small" onClick={onAutoProportion} disabled={layer.kind === "none" || layer.muted} title="Подобрать длительность так, чтобы пропорции рисунка на линейной спектрограмме были близки к исходным">
               <Icon name="fit" size={14} /> Авто-пропорции
             </button>
+          </div>
+          <div className="layer-tools-row">
+            <Toggle
+              checked={layer.kind !== "none" && !layer.muted}
+              disabled={layer.kind === "none"}
+              onChange={(v) => update({ muted: !v })}
+              label="Слой участвует в миксе"
+              hint="Mute: слой остаётся в проекте, но не встраивается и не экспортируется."
+            />
+            <div className="layer-flip-row" role="group" aria-label="Отражение слоя">
+              <button
+                type="button"
+                className={`toggle-btn layer-flip-btn ${layer.flipH ? "is-active" : ""}`}
+                aria-pressed={layer.flipH}
+                disabled={layer.kind === "none"}
+                onClick={() => update({ flipH: !layer.flipH })}
+                title="Отразить по горизонтали: реверс во времени"
+              >
+                <Icon name="flipH" size={15} /><span>Flip H</span>
+              </button>
+              <button
+                type="button"
+                className={`toggle-btn layer-flip-btn ${layer.flipV ? "is-active" : ""}`}
+                aria-pressed={layer.flipV}
+                disabled={layer.kind === "none"}
+                onClick={() => update({ flipV: !layer.flipV })}
+                title="Отразить по вертикали: инверсия частот"
+              >
+                <Icon name="flipV" size={15} /><span>Flip V</span>
+              </button>
+            </div>
           </div>
         </section>
 
         <div className="accordion-stack">
           <Accordion
             title="Содержимое"
-            summary={`${PAYLOAD_LABELS[layer.kind]} · ${layerTitle(layer)}`}
+            summary={layerTitle(layer)}
             defaultOpen
-            icon={layer.kind === "image" ? "image" : layer.kind === "qr" ? "qr" : layer.kind === "morse" ? "morse" : "text"}
+            icon={layer.kind === "brush" ? "brush" : layer.kind === "image" ? "image" : layer.kind === "qr" ? "qr" : layer.kind === "morse" ? "morse" : "text"}
           >
             <Segmented<PayloadKind>
               ariaLabel="Тип содержимого слоя"
@@ -206,6 +239,7 @@ export function Inspector({
                 { value: "image", label: "Картинка", icon: "image" },
                 { value: "qr", label: "QR", icon: "qr" },
                 { value: "morse", label: "Морзе", icon: "morse" },
+                { value: "brush", label: "Кисть", icon: "brush" },
               ]}
               className="payload-kind-tabs"
             />
@@ -340,15 +374,67 @@ export function Inspector({
                 </div>
               </div>
             )}
+
+            {layer.kind === "brush" && (
+              <div className="content-fields">
+                <Segmented<Layer["brushTool"]>
+                  ariaLabel="Инструмент рисования"
+                  value={layer.brushTool}
+                  onChange={(brushTool) => update({ brushTool })}
+                  options={[
+                    { value: "brush", label: "Кисть", icon: "brush", title: "Добавляет сигнал по мазку" },
+                    { value: "eraser", label: "Ластик", icon: "eraser", title: "Убирает сигнал с мазка" },
+                  ]}
+                  className="segmented-compact brush-tool-tabs"
+                />
+                <div className="slider-stack compact">
+                  <Slider label="Размер кисти" value={layer.brushSize} min={2} max={72} step={1} defaultValue={22}
+                    onChange={(v) => update({ brushSize: v }, `${KEYLESS_CHANGE}:${layer.id}:brushSize`)}
+                    format={(v) => `${Math.round(v)} px`} onGestureStart={onBeginGesture} />
+                  <Slider label="Жёсткость краёв" value={Math.round(layer.brushHardness * 100)} min={0} max={100} step={1} defaultValue={65}
+                    onChange={(v) => update({ brushHardness: v / 100 }, `${KEYLESS_CHANGE}:${layer.id}:brushHardness`)}
+                    format={(v) => `${Math.round(v)}%`} onGestureStart={onBeginGesture} />
+                  <Slider label="Интенсивность мазка" value={Math.round(layer.brushOpacity * 100)} min={10} max={100} step={1} defaultValue={90}
+                    onChange={(v) => update({ brushOpacity: v / 100 }, `${KEYLESS_CHANGE}:${layer.id}:brushOpacity`)}
+                    format={(v) => `${Math.round(v)}%`} onGestureStart={onBeginGesture} />
+                </div>
+                <div className="brush-clear-row">
+                  <button type="button" className="btn btn-secondary btn-small" onClick={() => update({ brushMask: "" })} disabled={!layer.brushMask}>
+                    <Icon name="trash" size={15} /> Очистить рисунок
+                  </button>
+                </div>
+                <p className="hint">Shift при клике или ведении проводит прямую от точки нажатия до курсора. Толщина задаётся в экранных пикселях на момент рисования, зум масштабирует готовый рисунок. Маска 640×180.</p>
+                <p className="hint">Рамку можно двигать за плашку слоя, маркеры и числовые поля. Ctrl + перетаскивание внутри рамки тоже перемещает слой, не меняя рисунок.</p>
+              </div>
+            )}
+
+            {layer.kind === "none" && (
+              <div className="payload-note none-note">
+                <Icon name="mute" size={17} />
+                <p>Режим не выбран. Слой не встраивается и не экспортируется. Выберите режим выше, чтобы вернуть слой, или экспортируйте обработанную подложку без сигнала.</p>
+              </div>
+            )}
           </Accordion>
 
           <Accordion
             title="Синтез и громкость"
-            summary={`${signed(project.payloadGainDb, 0)} дБ · ширина ${Math.round(project.stereoWidth)}%`}
+            summary={`${signed(project.carrierGainDb, 0)} / ${signed(project.payloadGainDb, 0)} дБ · ${Math.round(project.stereoWidth)}%`}
             defaultOpen
             icon="sliders"
           >
             <div className="slider-stack">
+              <Slider
+                label="Carrier Gain"
+                value={project.carrierGainDb}
+                min={-24}
+                max={12}
+                step={1}
+                defaultValue={0}
+                onChange={(v) => onSynthChange({ carrierGainDb: v }, `${KEYLESS_CHANGE}:carrierGain`)}
+                format={(v) => `${signed(v, 0)} дБ`}
+                onGestureStart={onBeginGesture}
+                hint="Громкость исходного трека или дрона до микширования. Тихий трек можно поднять, перегруженный бас опустить; лимитер страхует пик на -1 dBFS."
+              />
               <Slider
                 label="Payload Gain"
                 value={project.payloadGainDb}
@@ -379,6 +465,15 @@ export function Inspector({
 
           <Accordion title="Подложка: фильтры и фейды" summary={filterSummary} icon="sliders">
             <div className="content-fields">
+              <div className="drone-entry">
+                <div>
+                  <strong>Саб-бас дрон</strong>
+                  <p className="hint">Новая чистая подложка 40-110 Гц. Создание заменяет текущий проект.</p>
+                </div>
+                <button type="button" className="btn btn-secondary btn-small" onClick={onOpenDrone}>
+                  <Icon name="wave" size={15} /> Создать дрон
+                </button>
+              </div>
               <Toggle
                 checked={filters.lowPassEnabled}
                 onChange={(v) => onFiltersChange({ lowPassEnabled: v })}

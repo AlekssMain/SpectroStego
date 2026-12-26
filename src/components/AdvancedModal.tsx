@@ -1,8 +1,15 @@
-import type { DisplaySettings, Layer, RenderMeta } from "../types";
+import type { CodecPresetId, DisplaySettings, Layer, RenderMeta } from "../types";
 import { formatBytes, hexSeed, signed } from "../lib/defaults";
 import { Modal } from "./Modal";
 import { SelectField, Slider, Toggle } from "./controls";
 import { Icon } from "./Icon";
+
+const CODEC_PRESET_LABELS: Record<CodecPresetId, string> = {
+  mp3_128: "MP3 128 kbps",
+  mp3_64: "MP3 64 kbps",
+  cutoff_16k: "Срез выше 16 кГц",
+  cutoff_14k: "Срез выше 14 кГц",
+};
 
 export function AdvancedModal({
   open,
@@ -11,12 +18,14 @@ export function AdvancedModal({
   phaseSeed,
   meta,
   useCodec,
+  codecPreset,
   onClose,
   onDisplayChange,
   onReseedPhase,
   onLogCompensate,
   onStartCodec,
   onExitCodec,
+  onCodecPresetChange,
 }: {
   open: boolean;
   display: DisplaySettings;
@@ -24,12 +33,14 @@ export function AdvancedModal({
   phaseSeed: number;
   meta: RenderMeta | null;
   useCodec: boolean;
+  codecPreset: CodecPresetId;
   onClose: () => void;
   onDisplayChange: (patch: Partial<DisplaySettings>) => void;
   onReseedPhase: () => void;
   onLogCompensate: (layerId: number, value: boolean) => void;
   onStartCodec: () => void;
   onExitCodec: () => void;
+  onCodecPresetChange: (preset: CodecPresetId) => void;
 }) {
   return (
     <Modal
@@ -118,6 +129,7 @@ export function AdvancedModal({
             <Toggle
               checked={activeLayer.logCompensate}
               onChange={(v) => onLogCompensate(activeLayer.id, v)}
+              disabled={activeLayer.kind === "none"}
               label={`Растянуть рисунок для активного слоя (${activeLayer.name})`}
               hint="Верхняя часть изображения заранее растягивается по логарифму частот. В лог-анализаторах (Spek, Sonic Visualiser) буквы выглядят ровнее. В линейном предпросмотре рисунок намеренно искажён."
             />
@@ -129,20 +141,36 @@ export function AdvancedModal({
         <section className="advanced-section">
           <h3><span>04</span> Предпросмотр после сжатия</h3>
           <p className="hint">
-            Микс кодируется в MP3 128 kbps (LAME, Joint Stereo) и сразу декодируется в памяти. График, читаемость и плеер переключаются на то, что услышит игрок после мессенджера.
+            MP3 кодируется через LAME и сразу декодируется в памяти. Срезы 16 и 14 кГц имитируют потерю верхней полосы в мессенджерах без кодирования. График и плеер переключаются на результат; оценка читаемости относится к исходному миксу до сжатия.
           </p>
+          <SelectField
+            label="Сценарий сжатия"
+            value={codecPreset}
+            onChange={(v) => onCodecPresetChange(v as CodecPresetId)}
+            hint="MP3 64 kbps теряет больше верхних деталей, чем 128 kbps. Срезы 16 и 14 кГц показывают только фильтрацию верхней полосы."
+          >
+            <option value="mp3_128">MP3 128 kbps · LAME, Joint Stereo</option>
+            <option value="mp3_64">MP3 64 kbps · LAME, низкий битрейт</option>
+            <option value="cutoff_16k">Срез выше 16 кГц · Telegram, Discord (симуляция)</option>
+            <option value="cutoff_14k">Срез выше 14 кГц · жёсткое сжатие (симуляция)</option>
+          </SelectField>
           {useCodec && meta?.codec ? (
             <div className="codec-result">
               <div>
                 <strong>Активен: {meta.codec.codec}</strong>
-                <p>PCM {formatBytes(meta.codec.sourceKb * 1024)} → MP3 {formatBytes(meta.codec.encodedKb * 1024)} · читаемость: {meta.readability?.label ?? "нет данных"}</p>
+                <p>
+                  {meta.codec.bitrateKbps > 0
+                    ? `PCM ${formatBytes(meta.codec.sourceKb * 1024)} → MP3 ${formatBytes(meta.codec.encodedKb * 1024)} · читаемость: ${meta.readability?.label ?? "нет данных"}`
+                    : `PCM ${formatBytes(meta.codec.sourceKb * 1024)} → ${meta.codec.codec} · читаемость: ${meta.readability?.label ?? "нет данных"}`}
+                </p>
+                <p className="hint">{meta.codec.note}</p>
               </div>
               <button type="button" className="btn btn-secondary btn-small" onClick={onExitCodec}>Вернуться к оригиналу</button>
             </div>
           ) : (
             <div className="codec-start">
               <button type="button" className="btn btn-secondary" onClick={onStartCodec}>
-                <Icon name="headphones" size={16} /> Предпросмотр после сжатия (MP3 128 kbps)
+                <Icon name="headphones" size={16} /> Предпросмотр после сжатия ({CODEC_PRESET_LABELS[codecPreset]})
               </button>
               <span className="hint">Файл на диске не создаётся.</span>
             </div>

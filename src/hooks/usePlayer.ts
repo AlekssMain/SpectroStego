@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { PlaybackMode, RenderMeta } from "../types";
+import type { CodecPresetId, PlaybackMode, RenderMeta } from "../types";
 import { clamp } from "../lib/defaults";
 import { getPlayback } from "../lib/api";
 
 interface PlayerOptions {
   meta: RenderMeta | null;
   useCodec: boolean;
+  codecPreset: CodecPresetId;
   onError: (message: string) => void;
 }
 
@@ -26,7 +27,7 @@ export interface PreviewPlayer {
   getTime: () => number;
 }
 
-export function usePlayer({ meta, useCodec, onError }: PlayerOptions): PreviewPlayer {
+export function usePlayer({ meta, useCodec, codecPreset, onError }: PlayerOptions): PreviewPlayer {
   const [playing, setPlaying] = useState(false);
   const [loading, setLoading] = useState(false);
   const [duration, setDuration] = useState(0);
@@ -146,13 +147,13 @@ export function usePlayer({ meta, useCodec, onError }: PlayerOptions): PreviewPl
       return;
     }
     const playbackCodec = useCodec && mode === "mix" && meta.activePreview === "codec";
-    const key = `${meta.audioRevision}:${mode}:${playbackCodec ? "codec" : "pcm"}`;
+    const key = `${meta.audioRevision}:${mode}:${playbackCodec ? `codec:${codecPreset}` : "pcm"}`;
     if (key === bufferKeyRef.current) return;
     const seq = ++fetchSeq.current;
     setLoading(true);
     void (async () => {
       try {
-        const raw = await getPlayback(mode, playbackCodec);
+        const raw = await getPlayback(mode, playbackCodec, codecPreset);
         if (seq !== fetchSeq.current) return;
         const ctx = ensureContext();
         const decoded = await ctx.decodeAudioData(raw.slice(0));
@@ -173,7 +174,7 @@ export function usePlayer({ meta, useCodec, onError }: PlayerOptions): PreviewPl
         onErrorRef.current(`Не удалось подготовить звук для плеера: ${String(error)}`);
       }
     })();
-  }, [meta, mode, useCodec, ensureContext, computeTime, restartFrom, detachSource]);
+  }, [meta, mode, useCodec, codecPreset, ensureContext, computeTime, restartFrom, detachSource]);
 
   useEffect(() => {
     return () => {

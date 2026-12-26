@@ -4,11 +4,22 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import type { DisplaySettings, Layer, Project, RenderData } from "../types";
 import type { PreviewPlayer } from "../hooks/usePlayer";
 import { buildPaletteLut } from "../lib/palettes";
+import {
+  BRUSH_HEIGHT,
+  BRUSH_WIDTH,
+  decodeBrushMask,
+  drawBrushSegment,
+  encodeBrushMask,
+  stampBrushDab,
+  type BrushPoint,
+  type BrushStyle,
+} from "../lib/brush";
 import {
   clamp,
   effectiveDuration,
@@ -20,15 +31,16 @@ import {
 import type { LoadedAudio } from "../types";
 
 const LEFT = 64;
-const RIGHT = 12;
+const RIGHT = 22;
 const TOP = 10;
-const BOTTOM = 26;
+const BOTTOM = 38;
 const LOG_FMIN = 20;
 const HANDLE_SIZE = 7;
 const HANDLE_HIT = 9;
 
 type HandleName = "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w";
 type DragMode = HandleName | "move";
+type HitMode = DragMode | "brush";
 
 interface DragState {
   kind: "split" | "pan" | "scrub" | "layer";
@@ -37,6 +49,8 @@ interface DragState {
   startPos?: number;
   startViewStart?: number;
   viewSpan?: number;
+  startFreqStart?: number;
+  freqSpan?: number;
   layerId?: number;
   mode?: DragMode;
   layer?: Layer;
@@ -61,7 +75,20 @@ interface Geometry {
   cap: number;
   viewStart: number;
   viewSpan: number;
+  freqLo: number;
+  freqHi: number;
   freqScale: DisplaySettings["freqScale"];
+}
+
+interface BrushStrokeState {
+  layer: Layer;
+  baseMask: Uint8Array;
+  workingMask: Uint8Array;
+  start: BrushPoint;
+  last: BrushPoint;
+  straight: boolean;
+  style: BrushStyle;
+  strokeKey: string;
 }
 
 const VERT = `#version 300 es
@@ -89,13 +116,16 @@ uniform float u_viewStart;
 uniform float u_viewSpan;
 uniform float u_texStart;
 uniform float u_texSpan;
+uniform float u_freqLo;
+uniform float u_freqHi;
 void main() {
   float clipX = u_viewStart + v_uv.x * u_viewSpan;
   float tx = clamp((clipX - u_texStart) / max(u_texSpan, 0.00001), 0.0, 1.0);
-  float y = v_uv.y;
+  float freqPos = u_freqLo + v_uv.y * (u_freqHi - u_freqLo);
+  float y = freqPos;
   if (u_log > 0.5) {
     float fmin = 20.0;
-    float f = fmin * pow(u_nyq / fmin, v_uv.y);
+    float f = fmin * pow(u_nyq / fmin, freqPos);
     y = f / u_nyq;
   }
   float e;
@@ -176,6 +206,7 @@ function initGl(canvas: HTMLCanvasElement): GlState {
   const uniformNames = [
     "u_energy", "u_original", "u_palette", "u_floor", "u_ceil", "u_log",
     "u_hasOriginal", "u_split", "u_nyq", "u_viewStart", "u_viewSpan", "u_texStart", "u_texSpan",
+    "u_freqLo", "u_freqHi",
   ];
   const uniforms: Record<string, WebGLUniformLocation | null> = {};
   for (const name of uniformNames) uniforms[name] = gl.getUniformLocation(program, name);
@@ -224,6 +255,135 @@ function handleCenters(x0: number, y0: number, x1: number, y1: number): Record<H
   };
 }
 
+function isLayerRenderable(layer: Layer): boolean {
+  return layer.kind !== "none" && !layer.muted;
+}
+
+function layerTag(layer: Layer, index: number): string {
+  const muted = layer.muted && layer.kind !== "none" ? " · MUTE" : "";
+  return `${String(index + 1).padStart(2, "0")} · ${PAYLOAD_LABELS[layer.kind].toUpperCase()}${muted}`;
+}
+
+function getLabelRect(x0: number, y0: number, tag: string, plotY: number, plotH: number): { x: number; y: number; w: number; h: number } {
+  const w = Math.max(48, Math.ceil(tag.length * 5.85 + 13));
+  const h = 17;
+  let y = y0 - h - 3;
+  if (y < plotY + 2) y = y0 + 3;
+  y = clamp(y, plotY + 2, plotY + plotH - h - 2);
+  return { x: x0, y, w, h };
+}
+
+function freqToNorm(hz: number, scale: DisplaySettings["freqScale"], nyq: number): number {
+  if (scale === "log") {
+    const f = clamp(hz, LOG_FMIN, nyq);
+    return Math.log(f / LOG_FMIN) / Math.log(nyq / LOG_FMIN);
+  }
+  return clamp(hz / nyq, 0, 1);
+}
+
+function normToFreq(norm: number, scale: DisplaySettings["freqScale"], nyq: number): number {
+  const p = clamp(norm, 0, 1);
+  if (scale === "log") return LOG_FMIN * Math.pow(nyq / LOG_FMIN, p);
+  return p * nyq;
+}
+
+function isFormTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.isContentEditable) return true;
+  return Boolean(target.closest("input, textarea, select, [role='slider'], [role='combobox'], .spectro-scrollbar"));
+}
+
+function OverlayScrollbar({
+  orientation,
+  style,
+  viewportFraction,
+  scrollFraction,
+  onScroll,
+  label,
+}: {
+  orientation: "horizontal" | "vertical";
+  style: CSSProperties;
+  viewportFraction: number;
+  scrollFraction: number;
+  onScroll: (fraction: number) => void;
+  label: string;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const dragRef = useRef<{ offset: number; thumb: number; range: number; track: number } | null>(null);
+  const track = orientation === "horizontal" ? Number.parseFloat(String(style.width)) || 0 : Number.parseFloat(String(style.height)) || 0;
+  const thumb = Math.max(26, Math.min(track, track * viewportFraction));
+  const range = Math.max(1, track - thumb);
+  const position = range * clamp(scrollFraction, 0, 1);
+  const update = (clientX: number, clientY: number, offset: number) => {
+    const el = ref.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const coordinate = orientation === "horizontal" ? clientX - rect.left : clientY - rect.top;
+    onScroll(clamp((coordinate - offset) / range, 0, 1));
+  };
+  return (
+    <div
+      ref={ref}
+      className={`spectro-scrollbar ${orientation}`}
+      style={style}
+      role="scrollbar"
+      aria-label={label}
+      aria-orientation={orientation}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={Math.round(clamp(scrollFraction, 0, 1) * 100)}
+      tabIndex={0}
+      onPointerDown={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const rect = e.currentTarget.getBoundingClientRect();
+        const coordinate = orientation === "horizontal" ? e.clientX - rect.left : e.clientY - rect.top;
+        const offset = coordinate >= position && coordinate <= position + thumb ? coordinate - position : thumb / 2;
+        dragRef.current = { offset, thumb, range, track };
+        e.currentTarget.classList.add("is-dragging");
+        try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* pointer may already be released */ }
+        update(e.clientX, e.clientY, offset);
+      }}
+      onPointerMove={(e) => {
+        const drag = dragRef.current;
+        if (drag) update(e.clientX, e.clientY, drag.offset);
+      }}
+      onPointerUp={(e) => {
+        dragRef.current = null;
+        e.currentTarget.classList.remove("is-dragging");
+        try { e.currentTarget.releasePointerCapture(e.pointerId); } catch { /* already released */ }
+      }}
+      onPointerCancel={(e) => {
+        dragRef.current = null;
+        e.currentTarget.classList.remove("is-dragging");
+      }}
+      onKeyDown={(e) => {
+        const step = e.shiftKey ? 0.2 : 0.06;
+        const decrease = orientation === "horizontal" ? "ArrowLeft" : "ArrowUp";
+        const increase = orientation === "horizontal" ? "ArrowRight" : "ArrowDown";
+        if (e.key === decrease) {
+          e.preventDefault();
+          e.stopPropagation();
+          onScroll(clamp(scrollFraction - step, 0, 1));
+        } else if (e.key === increase) {
+          e.preventDefault();
+          e.stopPropagation();
+          onScroll(clamp(scrollFraction + step, 0, 1));
+        } else if (e.key === "Home" || e.key === "End") {
+          e.preventDefault();
+          e.stopPropagation();
+          onScroll(e.key === "Home" ? 0 : 1);
+        }
+      }}
+    >
+      <div
+        className="spectro-scrollbar-thumb"
+        style={orientation === "horizontal" ? { left: position, width: thumb } : { top: position, height: thumb }}
+      />
+    </div>
+  );
+}
+
 export interface SpectrogramViewProps {
   loaded: LoadedAudio;
   renderData: RenderData | null;
@@ -231,6 +391,8 @@ export interface SpectrogramViewProps {
   display: DisplaySettings;
   viewStart: number;
   viewEnd: number;
+  freqViewStart: number;
+  freqViewEnd: number;
   selectedLayerId: number;
   player: PreviewPlayer;
   onPlotSizeChange: (width: number, height: number) => void;
@@ -238,6 +400,8 @@ export interface SpectrogramViewProps {
   onUpdateLayer: (id: number, patch: Partial<Layer>, coalesceKey: string) => void;
   onBeginGesture: () => void;
   onViewChange: (start: number, end: number) => void;
+  onFreqViewChange: (start: number, end: number) => void;
+  onSpaceTap: () => void;
   onSplitPosChange: (pos: number) => void;
 }
 
@@ -248,6 +412,8 @@ export function SpectrogramView({
   display,
   viewStart,
   viewEnd,
+  freqViewStart,
+  freqViewEnd,
   selectedLayerId,
   player,
   onPlotSizeChange,
@@ -255,6 +421,8 @@ export function SpectrogramView({
   onUpdateLayer,
   onBeginGesture,
   onViewChange,
+  onFreqViewChange,
+  onSpaceTap,
   onSplitPosChange,
 }: SpectrogramViewProps) {
   const stageRef = useRef<HTMLDivElement>(null);
@@ -267,6 +435,11 @@ export function SpectrogramView({
   const lastDataRef = useRef<RenderData | null>(null);
   const lastPaletteRef = useRef<string>("");
   const dragRef = useRef<DragState | null>(null);
+  const brushRef = useRef<BrushStrokeState | null>(null);
+  const brushPreviewRef = useRef<Map<number, { source: string; active: boolean; canvas: HTMLCanvasElement }>>(new Map());
+  const spaceHeldRef = useRef(false);
+  const spaceConsumedRef = useRef(false);
+  const strokeNonceRef = useRef(0);
   const drawOverlayRef = useRef<() => void>(() => undefined);
   const wheelRef = useRef<(e: WheelEvent) => void>(() => undefined);
   const payloadBoxes = useMemo(
@@ -290,9 +463,11 @@ export function SpectrogramView({
       cap: maxFrequencyHz(loaded.sampleRate),
       viewStart,
       viewSpan: Math.max(0.00001, viewEnd - viewStart),
+      freqLo: clamp(freqViewStart, 0, 0.9999),
+      freqHi: clamp(freqViewEnd, Math.max(freqViewStart + 0.0001, 0.0001), 1),
       freqScale: display.freqScale,
     };
-  }, [renderData?.meta.durationSec, renderData?.meta.nyquistHz, loaded, project.filters, plotX, plotY, plotW, plotH, viewStart, viewEnd, display.freqScale]);
+  }, [renderData?.meta.durationSec, renderData?.meta.nyquistHz, loaded, project.filters, plotX, plotY, plotW, plotH, viewStart, viewEnd, freqViewStart, freqViewEnd, display.freqScale]);
 
   const timeToX = useCallback((sec: number, g: Geometry = geometry) => {
     const frac = sec / g.duration;
@@ -305,20 +480,17 @@ export function SpectrogramView({
   }, [geometry]);
 
   const freqToY = useCallback((hz: number, g: Geometry = geometry) => {
-    if (g.freqScale === "log") {
-      const f = clamp(hz, LOG_FMIN, g.nyq);
-      const norm = Math.log(f / LOG_FMIN) / Math.log(g.nyq / LOG_FMIN);
-      return g.plotY + g.plotH * (1 - norm);
-    }
-    return g.plotY + g.plotH * (1 - clamp(hz, 0, g.nyq) / g.nyq);
+    const norm = freqToNorm(hz, g.freqScale, g.nyq);
+    const within = (norm - g.freqLo) / Math.max(1e-7, g.freqHi - g.freqLo);
+    return g.plotY + g.plotH * (1 - within);
   }, [geometry]);
 
+  const keyboardRef = useRef({ geometry, onViewChange, onFreqViewChange, onSpaceTap });
+  keyboardRef.current = { geometry, onViewChange, onFreqViewChange, onSpaceTap };
+
   const yToFreq = useCallback((y: number, g: Geometry = geometry) => {
-    const norm = clamp(1 - (y - g.plotY) / g.plotH, 0, 1);
-    if (g.freqScale === "log") {
-      return LOG_FMIN * Math.pow(g.nyq / LOG_FMIN, norm);
-    }
-    return norm * g.nyq;
+    const within = clamp(1 - (y - g.plotY) / g.plotH, 0, 1);
+    return normToFreq(g.freqLo + within * (g.freqHi - g.freqLo), g.freqScale, g.nyq);
   }, [geometry]);
 
   // ResizeObserver: синхронизирует канвасы с CSS-размером сцены.
@@ -426,6 +598,8 @@ export function SpectrogramView({
     gl.uniform1f(state.uniforms.u_nyq, renderData.meta.nyquistHz);
     gl.uniform1f(state.uniforms.u_viewStart, viewStart);
     gl.uniform1f(state.uniforms.u_viewSpan, Math.max(0.00001, viewEnd - viewStart));
+    gl.uniform1f(state.uniforms.u_freqLo, geometry.freqLo);
+    gl.uniform1f(state.uniforms.u_freqHi, geometry.freqHi);
     const dur = Math.max(0.001, renderData.meta.durationSec);
     const texStart = renderData.renderedViewStartSec / dur;
     const texEnd = renderData.renderedViewEndSec / dur;
@@ -439,27 +613,67 @@ export function SpectrogramView({
     drawGl();
   }, [drawGl, size.w, size.h]);
 
-  const findLayerHit = useCallback((x: number, y: number, g: Geometry) => {
+  const brushStyleForLayer = useCallback((layer: Layer, g: Geometry): BrushStyle => {
+    const boxW = Math.max(1, Math.abs(timeToX(layer.startSec + layer.durationSec, g) - timeToX(layer.startSec, g)));
+    const boxH = Math.max(1, Math.abs(freqToY(layer.minHz, g) - freqToY(layer.maxHz, g)));
+    return {
+      tool: layer.brushTool,
+      hardness: layer.brushHardness,
+      opacity: layer.brushOpacity,
+      radiusX: (layer.brushSize / 2) * BRUSH_WIDTH / boxW,
+      radiusY: (layer.brushSize / 2) * BRUSH_HEIGHT / boxH,
+    };
+  }, [timeToX, freqToY]);
+
+  const brushPointForLayer = useCallback((layer: Layer, x: number, y: number, g: Geometry): BrushPoint => {
+    const t = xToTime(x, g);
+    const f = yToFreq(y, g);
+    let u = clamp((t - layer.startSec) / Math.max(0.0001, layer.durationSec), 0, 1);
+    let v = clamp((layer.maxHz - f) / Math.max(0.1, layer.maxHz - layer.minHz), 0, 1);
+    if (layer.flipH) u = 1 - u;
+    if (layer.flipV) v = 1 - v;
+    return {
+      x: clamp(u * (BRUSH_WIDTH - 1), 0, BRUSH_WIDTH - 1),
+      y: clamp(v * (BRUSH_HEIGHT - 1), 0, BRUSH_HEIGHT - 1),
+    };
+  }, [xToTime, yToFreq]);
+
+  const findLayerHit = useCallback((x: number, y: number, g: Geometry): { layer: Layer; mode: HitMode; y0: number; y1: number } | null => {
     const active = project.layers.find((l) => l.id === selectedLayerId);
-    if (active) {
+    if (active && isLayerRenderable(active)) {
       const x0 = timeToX(active.startSec, g);
       const x1 = timeToX(active.startSec + active.durationSec, g);
       const y0 = freqToY(active.maxHz, g);
       const y1 = freqToY(active.minHz, g);
       const centers = handleCenters(x0, y0, x1, y1);
       for (const [name, [hx, hy]] of Object.entries(centers) as [HandleName, [number, number]][]) {
+        if (hx < g.plotX || hx > g.plotX + g.plotW || hy < g.plotY || hy > g.plotY + g.plotH) continue;
         if (Math.hypot(x - hx, y - hy) <= HANDLE_HIT) return { layer: active, mode: name as DragMode, y0, y1 };
       }
-      if (x >= x0 && x <= x1 && y >= y0 && y <= y1) return { layer: active, mode: "move" as DragMode, y0, y1 };
+      const tag = layerTag(active, project.layers.indexOf(active));
+      const label = getLabelRect(x0, y0, tag, g.plotY, g.plotH);
+      if (x >= label.x && x <= label.x + label.w && y >= label.y && y <= label.y + label.h) {
+        return { layer: active, mode: "move", y0, y1 };
+      }
+      if (x >= x0 && x <= x1 && y >= y0 && y <= y1) {
+        return { layer: active, mode: active.kind === "brush" ? "brush" : "move", y0, y1 };
+      }
     }
     for (let i = project.layers.length - 1; i >= 0; i--) {
       const layer = project.layers[i];
-      if (layer.id === selectedLayerId) continue;
+      if (layer.id === selectedLayerId || !isLayerRenderable(layer)) continue;
       const x0 = timeToX(layer.startSec, g);
       const x1 = timeToX(layer.startSec + layer.durationSec, g);
       const y0 = freqToY(layer.maxHz, g);
       const y1 = freqToY(layer.minHz, g);
-      if (x >= x0 && x <= x1 && y >= y0 && y <= y1) return { layer, mode: "move" as DragMode, y0, y1 };
+      const tag = layerTag(layer, i);
+      const label = getLabelRect(x0, y0, tag, g.plotY, g.plotH);
+      if (x >= label.x && x <= label.x + label.w && y >= label.y && y <= label.y + label.h) {
+        return { layer, mode: "move", y0, y1 };
+      }
+      if (x >= x0 && x <= x1 && y >= y0 && y <= y1) {
+        return { layer, mode: layer.kind === "brush" ? "brush" : "move", y0, y1 };
+      }
     }
     return null;
   }, [project.layers, selectedLayerId, timeToX, freqToY]);
@@ -481,6 +695,51 @@ export function SpectrogramView({
     return { x: e.clientX - rect.left, y: e.clientY - rect.top };
   };
 
+  const beginBrushStroke = useCallback((layer: Layer, x: number, y: number, g: Geometry) => {
+    onBeginGesture();
+    const baseMask = decodeBrushMask(layer.brushMask);
+    const workingMask = baseMask.slice();
+    const start = brushPointForLayer(layer, x, y, g);
+    const style = brushStyleForLayer(layer, g);
+    stampBrushDab(workingMask, start.x, start.y, style);
+    const strokeKey = `stroke:${layer.id}:${++strokeNonceRef.current}`;
+    brushRef.current = {
+      layer,
+      baseMask,
+      workingMask,
+      start,
+      last: start,
+      straight: false,
+      style,
+      strokeKey,
+    };
+    onUpdateLayer(layer.id, { brushMask: encodeBrushMask(workingMask) }, strokeKey);
+  }, [onBeginGesture, brushPointForLayer, brushStyleForLayer, onUpdateLayer]);
+
+  const extendBrushStroke = (stroke: BrushStrokeState, x: number, y: number, g: Geometry, shiftKey: boolean) => {
+    const pt = brushPointForLayer(stroke.layer, x, y, g);
+    let changed = false;
+    if (shiftKey) {
+      stroke.workingMask.set(stroke.baseMask);
+      drawBrushSegment(stroke.workingMask, stroke.start, pt, stroke.style, true);
+      stroke.straight = true;
+      changed = true;
+    } else if (stroke.straight) {
+      stroke.workingMask.set(stroke.baseMask);
+      drawBrushSegment(stroke.workingMask, stroke.start, stroke.last, stroke.style, true);
+      drawBrushSegment(stroke.workingMask, stroke.last, pt, stroke.style, false);
+      stroke.straight = false;
+      changed = true;
+    } else if (pt.x !== stroke.last.x || pt.y !== stroke.last.y) {
+      drawBrushSegment(stroke.workingMask, stroke.last, pt, stroke.style, false);
+      changed = true;
+    }
+    stroke.last = pt;
+    if (changed) {
+      onUpdateLayer(stroke.layer.id, { brushMask: encodeBrushMask(stroke.workingMask) }, stroke.strokeKey);
+    }
+  };
+
   const onPointerDown = (e: ReactPointerEvent<HTMLCanvasElement>) => {
     if (glError) return;
     const { x, y } = localPoint(e);
@@ -492,14 +751,25 @@ export function SpectrogramView({
       try { canvas?.setPointerCapture(e.pointerId); } catch { /* указатель уже отпущен */ }
     };
     e.preventDefault();
-    if ((e.button === 1 || e.button === 2) || (e.altKey && inPlot)) {
+    const panRequested = inPlot && (e.button === 1 || e.button === 2 || e.altKey || (e.button === 0 && spaceHeldRef.current));
+    if (panRequested) {
       if (!inPlot) return;
-      dragRef.current = { kind: "pan", startX: x, startY: y, startViewStart: viewStart, viewSpan: viewEnd - viewStart };
+      if (e.button === 0) spaceConsumedRef.current = true;
+      dragRef.current = {
+        kind: "pan",
+        startX: x,
+        startY: y,
+        startViewStart: viewStart,
+        viewSpan: viewEnd - viewStart,
+        startFreqStart: freqViewStart,
+        freqSpan: freqViewEnd - freqViewStart,
+      };
       capture();
       if (canvas) canvas.style.cursor = "grabbing";
       return;
     }
     if (e.button !== 0) return;
+    try { canvas?.focus({ preventScroll: true }); } catch { /* canvas can be detached during a transition */ }
     if (display.split && inPlot) {
       const sx = g.plotX + display.splitPos * g.plotW;
       if (Math.abs(x - sx) <= 6) {
@@ -513,19 +783,26 @@ export function SpectrogramView({
       const hit = findLayerHit(x, y, g);
       if (hit) {
         onSelectLayer(hit.layer.id);
+        if (hit.mode === "brush" && !(e.ctrlKey || e.metaKey)) {
+          beginBrushStroke(hit.layer, x, y, g);
+          capture();
+          if (canvas) canvas.style.cursor = "crosshair";
+          return;
+        }
+        const dragMode: DragMode = hit.mode === "brush" ? "move" : hit.mode;
         onBeginGesture();
         dragRef.current = {
           kind: "layer",
           startX: x,
           startY: y,
           layerId: hit.layer.id,
-          mode: hit.mode,
+          mode: dragMode,
           layer: hit.layer,
           layerYMin: hit.y1,
           layerYMax: hit.y0,
         };
         capture();
-        if (canvas) canvas.style.cursor = cursorForHandle(hit.mode);
+        if (canvas) canvas.style.cursor = cursorForHandle(dragMode);
         return;
       }
       dragRef.current = { kind: "scrub", startX: x, startY: y };
@@ -545,6 +822,12 @@ export function SpectrogramView({
     const g = geometry;
     const drag = dragRef.current;
     const canvas = overlayRef.current;
+    if (brushRef.current) {
+      const stroke = brushRef.current;
+      extendBrushStroke(stroke, x, y, g, e.shiftKey);
+      updateCursor(x, y, g);
+      return;
+    }
     if (drag) {
       if (drag.kind === "split") {
         const next = clamp((x - g.plotX) / g.plotW, 0.02, 0.98);
@@ -554,8 +837,12 @@ export function SpectrogramView({
         const span = drag.viewSpan ?? 1;
         const dx = ((x - drag.startX) / g.plotW) * span;
         const ns = clamp((drag.startViewStart ?? 0) - dx, 0, Math.max(0, 1 - span));
+        const freqSpan = drag.freqSpan ?? 1;
+        const dy = ((y - drag.startY) / g.plotH) * freqSpan;
+        const nlo = clamp((drag.startFreqStart ?? 0) + dy, 0, Math.max(0, 1 - freqSpan));
         if (canvas) canvas.style.cursor = "grabbing";
-        onViewChange(ns, ns + span);
+        if (span < 0.9999) onViewChange(ns, ns + span);
+        if (freqSpan < 0.9999) onFreqViewChange(nlo, nlo + freqSpan);
       } else if (drag.kind === "scrub") {
         seekAtX(clamp(x, g.plotX, g.plotX + g.plotW), g);
       } else if (drag.kind === "layer" && drag.layer && drag.layerId !== undefined && drag.mode) {
@@ -627,7 +914,7 @@ export function SpectrogramView({
     const inPlot = x >= g.plotX && x <= g.plotX + g.plotW && y >= g.plotY && y <= g.plotY + g.plotH;
     updateCursor(x, y, g);
     if (!canvas) return;
-    if (e.altKey && inPlot) {
+    if (inPlot && (spaceHeldRef.current || e.altKey)) {
       canvas.style.cursor = "grab";
       return;
     }
@@ -638,7 +925,11 @@ export function SpectrogramView({
     if (inPlot) {
       const hit = findLayerHit(x, y, g);
       if (hit) {
-        canvas.style.cursor = cursorForHandle(hit.mode);
+        if (hit.mode === "brush") {
+          canvas.style.cursor = e.ctrlKey || e.metaKey ? "grab" : "crosshair";
+        } else {
+          canvas.style.cursor = cursorForHandle(hit.mode);
+        }
         return;
       }
       canvas.style.cursor = "crosshair";
@@ -650,6 +941,16 @@ export function SpectrogramView({
   };
 
   const endDrag = (e: ReactPointerEvent<HTMLCanvasElement>) => {
+    if (brushRef.current) {
+      const stroke = brushRef.current;
+      const { x, y } = localPoint(e);
+      extendBrushStroke(stroke, x, y, geometry, e.shiftKey);
+      brushRef.current = null;
+      try { overlayRef.current?.releasePointerCapture(e.pointerId); } catch { /* уже отпущен */ }
+      if (overlayRef.current) overlayRef.current.style.cursor = spaceHeldRef.current ? "grab" : "default";
+      updateCursor(x, y, geometry);
+      return;
+    }
     if (!dragRef.current) return;
     dragRef.current = null;
     try { overlayRef.current?.releasePointerCapture(e.pointerId); } catch { /* уже отпущен */ }
@@ -668,6 +969,18 @@ export function SpectrogramView({
     const g = geometry;
     if (x < g.plotX || x > g.plotX + g.plotW || y < g.plotY || y > g.plotY + g.plotH) return;
     e.preventDefault();
+    if (brushRef.current || dragRef.current) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) {
+      const span = g.freqHi - g.freqLo;
+      const factor = Math.exp(clamp(e.deltaY, -240, 240) * 0.0018);
+      const nextSpan = clamp(span * factor, 0.025, 1);
+      if (Math.abs(nextSpan - span) < 1e-5) return;
+      const yFrac = clamp((g.plotY + g.plotH - y) / g.plotH, 0, 1);
+      const anchor = g.freqLo + yFrac * span;
+      const nlo = nextSpan >= 0.9995 ? 0 : clamp(anchor - yFrac * nextSpan, 0, 1 - nextSpan);
+      onFreqViewChange(nlo, nlo + nextSpan);
+      return;
+    }
     const span = g.viewSpan;
     const minSpan = Math.max(0.012, Math.min(0.25, 0.8 / Math.max(0.5, g.duration)));
     const factor = Math.exp(clamp(e.deltaY, -240, 240) * 0.0018);
@@ -685,6 +998,84 @@ export function SpectrogramView({
     const handler = (e: WheelEvent) => wheelRef.current(e);
     canvas.addEventListener("wheel", handler, { passive: false });
     return () => canvas.removeEventListener("wheel", handler);
+  }, []);
+
+  // Space: короткое нажатие переключает воспроизведение, удержание включает панораму.
+  // Стрелки листают видимую область, когда соответствующий зум активен.
+  useEffect(() => {
+    const isTextEntry = (target: EventTarget | null): boolean => {
+      if (!(target instanceof HTMLElement)) return false;
+      if (target.isContentEditable) return true;
+      return Boolean(target.closest("input:not([type='range']), textarea, select"));
+    };
+    const spaceBlocked = (target: EventTarget | null): boolean => {
+      if (!(target instanceof HTMLElement)) return false;
+      if (target.isContentEditable) return true;
+      return Boolean(target.closest("input, textarea, select"));
+    };
+    const keyBlocked = (target: EventTarget | null): boolean => {
+      if (isTextEntry(target)) return true;
+      if (!(target instanceof HTMLElement)) return false;
+      return Boolean(target.closest("button, a, [role='button'], summary, [role='slider'], [role='combobox'], .spectro-scrollbar"));
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (document.querySelector(".modal-backdrop")) return;
+      if (e.code === "Space" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (spaceBlocked(e.target)) return;
+        if (!e.repeat) {
+          spaceHeldRef.current = true;
+          spaceConsumedRef.current = false;
+          if (overlayRef.current) overlayRef.current.style.cursor = "grab";
+        }
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (keyBlocked(e.target)) return;
+      const g = keyboardRef.current.geometry;
+      const span = g.viewSpan;
+      if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+        if (span >= 0.999) return;
+        const step = span * (e.shiftKey ? 0.35 : 0.12);
+        const ns = clamp(g.viewStart + (e.key === "ArrowLeft" ? -step : step), 0, 1 - span);
+        e.preventDefault();
+        e.stopPropagation();
+        keyboardRef.current.onViewChange(ns, ns + span);
+      } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+        const freqSpan = g.freqHi - g.freqLo;
+        if (freqSpan >= 0.999) return;
+        const step = freqSpan * (e.shiftKey ? 0.35 : 0.12);
+        const nlo = clamp(g.freqLo + (e.key === "ArrowUp" ? step : -step), 0, 1 - freqSpan);
+        e.preventDefault();
+        e.stopPropagation();
+        keyboardRef.current.onFreqViewChange(nlo, nlo + freqSpan);
+      }
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code !== "Space" || !spaceHeldRef.current) return;
+      spaceHeldRef.current = false;
+      if (overlayRef.current) overlayRef.current.style.cursor = "default";
+      const active = !document.querySelector(".modal-backdrop") && !spaceBlocked(e.target);
+      if (active) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!spaceConsumedRef.current) keyboardRef.current.onSpaceTap();
+      }
+      spaceConsumedRef.current = false;
+    };
+    const reset = () => {
+      spaceHeldRef.current = false;
+      spaceConsumedRef.current = false;
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("keyup", onKeyUp, true);
+    window.addEventListener("blur", reset);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("keyup", onKeyUp, true);
+      window.removeEventListener("blur", reset);
+    };
   }, []);
 
   const drawOverlay = useCallback(() => {
@@ -737,13 +1128,18 @@ export function SpectrogramView({
     ctx.font = `500 10px ${mono}`;
     ctx.textBaseline = "middle";
     const freqTicks: number[] = [];
+    const fLo = normToFreq(g.freqLo, g.freqScale, g.nyq);
+    const fHi = normToFreq(g.freqHi, g.freqScale, g.nyq);
     if (g.freqScale === "linear") {
-      const step = niceStep(g.nyq / 7);
-      for (let f = 0; f <= g.nyq + 0.01; f += step) freqTicks.push(f);
-    } else {
+      const step = niceStep(Math.max(1, fHi - fLo) / 7);
+      for (let f = Math.ceil((fLo - 1e-6) / step) * step; f <= fHi + 1e-6; f += step) freqTicks.push(f);
+    } else if (g.freqHi - g.freqLo > 0.8) {
       [20, 30, 50, 80, 100, 150, 200, 300, 500, 800, 1000, 1500, 2000, 3000, 5000, 8000, 10000, 15000, 20000, 30000]
         .filter((f) => f <= g.nyq * 1.001)
         .forEach((f) => freqTicks.push(f));
+    } else {
+      const step = niceStep(Math.max(1, fHi - fLo) / 6);
+      for (let f = Math.ceil((fLo - 1e-6) / step) * step; f <= fHi + 1e-6; f += step) freqTicks.push(f);
     }
     for (const f of freqTicks) {
       const y = Math.round(freqToY(f, g)) + 0.5;
@@ -778,61 +1174,104 @@ export function SpectrogramView({
       ctx.textAlign = "left";
     }
 
+    const paintBrushMask = (layer: Layer, x0: number, y0: number, x1: number, y1: number, active: boolean) => {
+      if (x1 < px || x0 > px + pw || y1 < py || y0 > py + ph) return;
+      const source = layer.brushMask;
+      let entry = brushPreviewRef.current.get(layer.id);
+      if (!entry) {
+        const canvas = document.createElement("canvas");
+        canvas.width = BRUSH_WIDTH;
+        canvas.height = BRUSH_HEIGHT;
+        entry = { source: "\u0000", active: false, canvas };
+        brushPreviewRef.current.set(layer.id, entry);
+      }
+      if (entry.source !== source || entry.active !== active) {
+        const preview = entry.canvas.getContext("2d");
+        if (preview) {
+          const image = preview.createImageData(BRUSH_WIDTH, BRUSH_HEIGHT);
+          const mask = decodeBrushMask(source);
+          const red = active ? 255 : 196;
+          const green = active ? 190 : 210;
+          const blue = active ? 96 : 230;
+          const alpha = active ? 0.82 : 0.32;
+          for (let i = 0; i < mask.length; i++) {
+            const v = mask[i];
+            if (v === 0) continue;
+            const o = i * 4;
+            image.data[o] = red;
+            image.data[o + 1] = green;
+            image.data[o + 2] = blue;
+            image.data[o + 3] = Math.round((v / 255) * alpha * 255);
+          }
+          preview.putImageData(image, 0, 0);
+        }
+        entry.source = source;
+        entry.active = active;
+      }
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(x0, y0, Math.max(1, x1 - x0), Math.max(1, y1 - y0));
+      ctx.clip();
+      ctx.translate(layer.flipH ? x1 : x0, layer.flipV ? y1 : y0);
+      ctx.scale(layer.flipH ? -1 : 1, layer.flipV ? -1 : 1);
+      ctx.imageSmoothingEnabled = true;
+      ctx.drawImage(entry.canvas, 0, 0, Math.max(1, x1 - x0), Math.max(1, y1 - y0));
+      ctx.restore();
+    };
+
     // Рамки слоёв.
     payloadBoxes.forEach(({ layer, index }) => {
+      if (!isLayerRenderable(layer)) return;
       const x0 = timeToX(layer.startSec, g);
       const x1 = timeToX(layer.startSec + layer.durationSec, g);
       const y0 = freqToY(layer.maxHz, g);
       const y1 = freqToY(layer.minHz, g);
-      if (x1 < px || x0 > px + pw) return;
+      if (x1 < px || x0 > px + pw || y1 < py || y0 > py + ph) return;
       const active = layer.id === selectedLayerId;
+      const width = Math.max(1, x1 - x0);
+      const height = Math.max(1, y1 - y0);
       ctx.save();
       if (active) {
         ctx.fillStyle = "rgba(245, 158, 11, 0.065)";
         ctx.strokeStyle = "#F59E0B";
         ctx.lineWidth = 1.5;
         ctx.setLineDash([]);
-        ctx.fillRect(x0, y0, Math.max(1, x1 - x0), Math.max(1, y1 - y0));
-        ctx.strokeRect(Math.round(x0) + 0.5, Math.round(y0) + 0.5, Math.max(1, Math.round(x1 - x0)), Math.max(1, Math.round(y1 - y0)));
       } else {
         ctx.fillStyle = "rgba(12, 15, 20, 0.14)";
         ctx.strokeStyle = "rgba(226, 231, 238, 0.38)";
         ctx.lineWidth = 1;
         ctx.setLineDash([4, 4]);
-        ctx.fillRect(x0, y0, Math.max(1, x1 - x0), Math.max(1, y1 - y0));
-        ctx.strokeRect(Math.round(x0) + 0.5, Math.round(y0) + 0.5, Math.max(1, Math.round(x1 - x0)), Math.max(1, Math.round(y1 - y0)));
+      }
+      ctx.fillRect(x0, y0, width, height);
+      if (layer.kind === "brush") {
+        paintBrushMask(layer, x0, y0, x1, y1, active);
       }
       ctx.setLineDash([]);
+      ctx.strokeRect(Math.round(x0) + 0.5, Math.round(y0) + 0.5, Math.max(1, Math.round(x1 - x0)), Math.max(1, Math.round(y1 - y0)));
       // Функциональная плашка слоя.
-      const tag = `${String(index + 1).padStart(2, "0")} · ${PAYLOAD_LABELS[layer.kind].toUpperCase()}`;
+      const tag = layerTag(layer, index);
       ctx.font = `600 9.5px ${sans}`;
-      const tw = ctx.measureText(tag).width + 13;
-      const th = 17;
-      const tx = x0;
-      let ty = y0 - th - 3;
-      if (ty < py + 2) ty = y0 + 3;
-      ty = clamp(ty, py + 2, py + ph - th - 2);
+      const tagRect = getLabelRect(x0, y0, tag, py, ph);
       ctx.fillStyle = active ? "#F59E0B" : "#171B23";
       ctx.strokeStyle = active ? "#F59E0B" : "rgba(226, 231, 238, 0.26)";
       ctx.lineWidth = 1;
       ctx.beginPath();
-      roundRect(ctx, tx + 0.5, ty + 0.5, tw, th, 3);
+      roundRect(ctx, tagRect.x + 0.5, tagRect.y + 0.5, tagRect.w, tagRect.h, 3);
       ctx.fill();
       ctx.stroke();
       ctx.fillStyle = active ? "#1A1305" : "#E5E7EA";
       ctx.textBaseline = "middle";
-      ctx.fillText(tag, tx + 7, ty + th / 2 + 0.5);
+      ctx.fillText(tag, tagRect.x + 7, tagRect.y + tagRect.h / 2 + 0.5);
       // Ручки изменения размера.
       if (active) {
         const centers = handleCenters(x0, y0, x1, y1);
         for (const [hx, hy] of Object.values(centers)) {
-          const hxClamped = clamp(hx, px + 3, px + pw - 3);
-          const hyClamped = clamp(hy, py + 3, py + ph - 3);
+          if (hx < px || hx > px + pw || hy < py || hy > py + ph) continue;
           ctx.fillStyle = "#11141A";
           ctx.strokeStyle = "#F59E0B";
           ctx.lineWidth = 1.5;
-          ctx.fillRect(hxClamped - HANDLE_SIZE / 2, hyClamped - HANDLE_SIZE / 2, HANDLE_SIZE, HANDLE_SIZE);
-          ctx.strokeRect(hxClamped - HANDLE_SIZE / 2 + 0.5, hyClamped - HANDLE_SIZE / 2 + 0.5, HANDLE_SIZE - 1, HANDLE_SIZE - 1);
+          ctx.fillRect(hx - HANDLE_SIZE / 2, hy - HANDLE_SIZE / 2, HANDLE_SIZE, HANDLE_SIZE);
+          ctx.strokeRect(hx - HANDLE_SIZE / 2 + 0.5, hy - HANDLE_SIZE / 2 + 0.5, HANDLE_SIZE - 1, HANDLE_SIZE - 1);
         }
       }
       ctx.restore();
@@ -900,6 +1339,26 @@ export function SpectrogramView({
       ctx.lineTo(px + pw, Math.round(cursor.y) + 0.5);
       ctx.stroke();
       ctx.restore();
+    }
+
+    // Контур кисти по диаметру в экранных пикселях.
+    const activeBrush = payloadBoxes.find(({ layer }) => layer.id === selectedLayerId)?.layer;
+    if (cursor && activeBrush && activeBrush.kind === "brush" && isLayerRenderable(activeBrush)) {
+      const bx0 = timeToX(activeBrush.startSec, g);
+      const bx1 = timeToX(activeBrush.startSec + activeBrush.durationSec, g);
+      const by0 = freqToY(activeBrush.maxHz, g);
+      const by1 = freqToY(activeBrush.minHz, g);
+      const insideBox = cursor.x >= bx0 && cursor.x <= bx1 && cursor.y >= by0 && cursor.y <= by1;
+      if (insideBox) {
+        ctx.save();
+        ctx.strokeStyle = activeBrush.brushTool === "eraser" ? "rgba(244, 241, 234, 0.9)" : "#F59E0B";
+        ctx.lineWidth = 1.3;
+        if (activeBrush.brushTool === "eraser") ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.arc(cursor.x, cursor.y, Math.max(2, activeBrush.brushSize / 2), 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
     }
     ctx.restore(); // конец clip
 
@@ -997,7 +1456,7 @@ export function SpectrogramView({
         className="spectro-overlay"
         tabIndex={0}
         role="application"
-        aria-label="Интерактивная спектрограмма. Перетаскивайте рамку слоя мышью. Колесо мыши изменяет масштаб времени, Alt или правая кнопка мыши панорамируют. Точные значения доступны в числовых полях инспектора."
+        aria-label="Интерактивная спектрограмма. Перетаскивайте рамку слоя мышью, в режиме кисти рисуйте по холсту. Колесо мыши изменяет масштаб времени, Ctrl и колесо масштабируют частоты. Средняя или правая кнопка, Alt или Space с левой кнопкой панорамируют. Стрелки листают увеличенную область. Точные значения доступны в числовых полях инспектора."
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={endDrag}
@@ -1012,9 +1471,38 @@ export function SpectrogramView({
           const inPlot = x >= g.plotX && x <= g.plotX + g.plotW && y >= g.plotY && y <= g.plotY + g.plotH;
           if (inPlot && !findLayerHit(x, y, g) && !(display.split && Math.abs(x - (g.plotX + display.splitPos * g.plotW)) <= 6)) {
             onViewChange(0, 1);
+            onFreqViewChange(0, 1);
           }
         }}
       />
+      {viewEnd - viewStart < 0.999 && (
+        <OverlayScrollbar
+          orientation="horizontal"
+          style={{ left: plotX, top: plotY + plotH + 24, width: plotW, height: 10 }}
+          viewportFraction={Math.max(0.02, viewEnd - viewStart)}
+          scrollFraction={viewStart / Math.max(0.0001, 1 - (viewEnd - viewStart))}
+          onScroll={(frac) => {
+            const span = viewEnd - viewStart;
+            const ns = frac * (1 - span);
+            onViewChange(ns, ns + span);
+          }}
+          label="Горизонтальная прокрутка спектрограммы"
+        />
+      )}
+      {freqViewEnd - freqViewStart < 0.999 && (
+        <OverlayScrollbar
+          orientation="vertical"
+          style={{ left: plotX + plotW + 6, top: plotY, width: 10, height: plotH }}
+          viewportFraction={Math.max(0.02, freqViewEnd - freqViewStart)}
+          scrollFraction={(1 - (freqViewEnd - freqViewStart) - freqViewStart) / Math.max(0.0001, 1 - (freqViewEnd - freqViewStart))}
+          onScroll={(frac) => {
+            const span = freqViewEnd - freqViewStart;
+            const lo = (1 - span) * (1 - frac);
+            onFreqViewChange(lo, lo + span);
+          }}
+          label="Вертикальная прокрутка частот"
+        />
+      )}
       {glError && (
         <div className="canvas-error" role="alert">
           <strong>Не удалось включить WebGL2.</strong>

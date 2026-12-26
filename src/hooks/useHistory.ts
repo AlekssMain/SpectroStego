@@ -29,7 +29,7 @@ function reducer(state: HistoryState, action: Action): HistoryState {
       const canCoalesce =
         Boolean(action.coalesceKey) &&
         action.coalesceKey === state.lastKey &&
-        action.now - state.lastAt < COALESCE_MS &&
+        (action.coalesceKey!.startsWith("stroke:") || action.now - state.lastAt < COALESCE_MS) &&
         state.past.length > 0;
       if (canCoalesce) {
         return { ...state, present: next, future: [], lastKey: action.coalesceKey, lastAt: action.now };

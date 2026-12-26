@@ -9,7 +9,7 @@ import type {
   Project,
 } from "../types";
 
-export const APP_VERSION = "0.1.0";
+export const APP_VERSION = "1.1.0";
 
 export const DEFAULT_DISPLAY: DisplaySettings = {
   fftSize: 2048,
@@ -43,6 +43,8 @@ export const PAYLOAD_LABELS: Record<PayloadKind, string> = {
   image: "Картинка",
   qr: "QR-код",
   morse: "Морзе",
+  brush: "Кисть",
+  none: "Выкл",
 };
 
 export const FONT_IDS = {
@@ -122,6 +124,14 @@ export function makeLayer(id: number, sampleRate: number, durationSec: number, k
     startSec,
     durationSec: Math.min(maxDuration, Math.max(0.8, durationSec * 0.62)),
     logCompensate: false,
+    brushMask: "",
+    brushTool: "brush",
+    brushSize: 22,
+    brushHardness: 0.65,
+    brushOpacity: 0.9,
+    muted: false,
+    flipH: false,
+    flipV: false,
   };
 }
 
@@ -140,6 +150,7 @@ export function createDefaultProject(loaded: LoadedAudio): Project {
     layers: [layer],
     payloadGainDb: -18,
     stereoWidth: 0,
+    carrierGainDb: 0,
     phaseSeed: 0x51a7,
     exportSettings: defaultExportFor(loaded),
   };
@@ -156,6 +167,9 @@ export function effectiveDuration(loaded: LoadedAudio | null, filters: CarrierFi
 }
 
 export function layerTitle(layer: Layer): string {
+  if (layer.kind === "none") return "Режим не выбран";
+  if (layer.muted) return `Mute · ${layerTitle({ ...layer, muted: false })}`;
+  if (layer.kind === "brush") return "Рисунок кистью";
   if (layer.kind === "text") {
     const first = layer.text.split(/\r?\n/)[0].trim();
     return first ? first.slice(0, 14) : "Пустой текст";

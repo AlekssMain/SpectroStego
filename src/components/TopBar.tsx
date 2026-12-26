@@ -46,6 +46,7 @@ export function TopBar({
   onUndo,
   onRedo,
   onModeChange,
+  onOpenHelp,
 }: {
   loaded: LoadedAudio | null;
   meta: RenderMeta | null;
@@ -59,6 +60,7 @@ export function TopBar({
   onUndo: () => void;
   onRedo: () => void;
   onModeChange: (mode: PlaybackMode) => void;
+  onOpenHelp: () => void;
 }) {
   const total = meta?.durationSec ?? player.duration ?? 0;
   return (
@@ -125,6 +127,10 @@ export function TopBar({
         <button type="button" className="btn btn-secondary open-btn" onClick={onOpen} disabled={opening} aria-label={opening ? "Загружаю аудио" : "Открыть аудио"}>
           <Icon name={opening ? "reset" : "upload"} size={16} />
           <span>{opening ? "Загружаю…" : "Открыть аудио"}</span>
+        </button>
+        <button type="button" className="btn btn-secondary help-btn" onClick={onOpenHelp} title="Справка (F1)" aria-label="Справка">
+          <Icon name="help" size={16} />
+          <span>Справка</span>
         </button>
         <button type="button" className="btn btn-primary export-btn" onClick={onExport} disabled={!loaded || !meta} title="Экспорт (Ctrl+E)">
           <Icon name="download" size={16} />

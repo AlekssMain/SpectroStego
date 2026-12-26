@@ -44,6 +44,7 @@ export function EmptyState({
           <span><Icon name="image" size={15} /> Монохромные картинки</span>
           <span><Icon name="qr" size={15} /> QR-коды</span>
           <span><Icon name="morse" size={15} /> Азбука Морзе</span>
+          <span><Icon name="brush" size={15} /> Кисть по спектрограмме</span>
         </div>
         <p className="local-note"><Icon name="lock" size={14} /> Аудио, изображения и теги обрабатываются только на этом компьютере.</p>
       </div>

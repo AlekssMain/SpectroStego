@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import type {
+  CodecPresetId,
   DroneParams,
   ExportOptions,
   ExportResult,
@@ -71,8 +72,8 @@ export async function renderPreview(request: RenderRequest): Promise<RenderData>
   return parseRenderBinary(toArrayBuffer(raw), request);
 }
 
-export async function getPlayback(mode: "mix" | "solo" | "bypass", useCodec: boolean): Promise<ArrayBuffer> {
-  const raw = await invoke<ArrayBuffer | Uint8Array | number[]>("get_playback", { mode, useCodec });
+export async function getPlayback(mode: "mix" | "solo" | "bypass", useCodec: boolean, codecPreset: CodecPresetId = "mp3_128"): Promise<ArrayBuffer> {
+  const raw = await invoke<ArrayBuffer | Uint8Array | number[]>("get_playback", { mode, useCodec, codecPreset });
   return toArrayBuffer(raw);
 }
 
@@ -103,6 +104,11 @@ export async function readTextFile(path: string): Promise<string> {
 export async function cancelRender(): Promise<void> {
   if (!isTauriRuntime()) return;
   await invoke("cancel_render").catch(() => undefined);
+}
+
+export async function openHelpWindow(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("open_help_window");
 }
 
 export async function openAudioDialog(): Promise<string | null> {

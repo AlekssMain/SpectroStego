@@ -5,7 +5,8 @@ export type IconName =
   | "undo" | "redo" | "plus" | "trash" | "sliders" | "zoomIn" | "zoomOut"
   | "fit" | "close" | "chevron" | "warning" | "check" | "clipboard"
   | "image" | "text" | "qr" | "morse" | "headphones" | "bypass"
-  | "lock" | "save" | "folder" | "reset" | "info";
+  | "lock" | "save" | "folder" | "reset" | "info" | "help" | "brush" | "eraser"
+  | "flipH" | "flipV" | "mute" | "wave";
 
 interface IconProps extends Omit<SVGProps<SVGSVGElement>, "name"> {
   name: IconName;
@@ -87,6 +88,20 @@ export function Icon({ name, size = 18, ...rest }: IconProps) {
       return <svg {...common}><path d="M3.5 7.5V19h17V8.5h-8.2L10 5.8H3.5v1.7Z" /></svg>;
     case "info":
       return <svg {...common}><circle cx="12" cy="12" r="8.5" /><path d="M12 11v5.5M12 7.5h.01" /></svg>;
+    case "help":
+      return <svg {...common}><circle cx="12" cy="12" r="8.5" /><path d="M9.6 9.3a2.5 2.5 0 1 1 3.2 2.4c-.8.3-.8 1.2-.8 1.8M12 16.6h.01" /></svg>;
+    case "brush":
+      return <svg {...common}><path d="M14.5 4.5 19.5 9.5 10 19H5v-5Z" /><path d="m12.5 6.5 5 5M5 19l4-1" /></svg>;
+    case "eraser":
+      return <svg {...common}><path d="m4 15 8.5-9a2 2 0 0 1 2.8 0l3.7 3.7a2 2 0 0 1 0 2.8L11 20H8l-4-4a.7.7 0 0 1 0-1Z" /><path d="m10 9.5 5.5 5.5M8 20h11" /></svg>;
+    case "flipH":
+      return <svg {...common}><path d="M12 3v18" strokeDasharray="2.5 2.5" /><path d="M9 7 4 12l5 5ZM15 7l5 5-5 5Z" /></svg>;
+    case "flipV":
+      return <svg {...common}><path d="M3 12h18" strokeDasharray="2.5 2.5" /><path d="M7 9 12 4l5 5ZM7 15l5 5 5-5Z" /></svg>;
+    case "mute":
+      return <svg {...common}><path d="M4 9.5h3l4-3.5v12l-4-3.5H4ZM15.5 9l5 6M20.5 9l-5 6" /></svg>;
+    case "wave":
+      return <svg {...common}><path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 11v2" /></svg>;
     default:
       return null;
   }

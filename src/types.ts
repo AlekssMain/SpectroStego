@@ -1,4 +1,7 @@
-export type PayloadKind = "text" | "image" | "qr" | "morse";
+export type PayloadKind = "text" | "image" | "qr" | "morse" | "brush" | "none";
+export type ActivePayloadKind = Exclude<PayloadKind, "none">;
+export type BrushTool = "brush" | "eraser";
+export type CodecPresetId = "mp3_128" | "mp3_64" | "cutoff_16k" | "cutoff_14k";
 
 export interface Layer {
   id: number;
@@ -20,6 +23,14 @@ export interface Layer {
   startSec: number;
   durationSec: number;
   logCompensate: boolean;
+  brushMask: string;
+  brushTool: BrushTool;
+  brushSize: number;
+  brushHardness: number;
+  brushOpacity: number;
+  muted: boolean;
+  flipH: boolean;
+  flipV: boolean;
 }
 
 export interface CarrierFilters {
@@ -53,6 +64,7 @@ export interface Project {
   layers: Layer[];
   payloadGainDb: number;
   stereoWidth: number;
+  carrierGainDb: number;
   phaseSeed: number;
   exportSettings: ExportSettings;
 }
@@ -82,6 +94,7 @@ export interface RenderRequest {
   previewWidth: number;
   split: boolean;
   useCodec: boolean;
+  codecPreset: CodecPresetId;
 }
 
 export interface LoadedAudio {
@@ -170,6 +183,7 @@ export interface ExportOptions {
   sampleRate: 44100 | 48000;
   stripMetadata: boolean;
   tags: TagEntry[];
+  bypassPayload?: boolean;
 }
 
 export interface ExportResult {

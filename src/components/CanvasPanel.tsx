@@ -27,10 +27,15 @@ export function CanvasPanel({
   rendering,
   viewStart,
   viewEnd,
+  freqViewStart,
+  freqViewEnd,
   selectedLayerId,
   player,
   onDisplayChange,
   onViewChange,
+  onFreqViewChange,
+  onResetView,
+  onSpaceTap,
   onPlotSizeChange,
   onSelectLayer,
   onUpdateLayer,
@@ -46,10 +51,15 @@ export function CanvasPanel({
   rendering: boolean;
   viewStart: number;
   viewEnd: number;
+  freqViewStart: number;
+  freqViewEnd: number;
   selectedLayerId: number;
   player: PreviewPlayer;
   onDisplayChange: (patch: Partial<DisplaySettings>) => void;
   onViewChange: (start: number, end: number) => void;
+  onFreqViewChange: (start: number, end: number) => void;
+  onResetView: () => void;
+  onSpaceTap: () => void;
   onPlotSizeChange: (width: number, height: number) => void;
   onSelectLayer: (id: number) => void;
   onUpdateLayer: (id: number, patch: Partial<Layer>, coalesceKey: string) => void;
@@ -71,7 +81,18 @@ export function CanvasPanel({
     const ns = clamp(center - next / 2, 0, 1 - next);
     onViewChange(ns, ns + next);
   };
-  const zoomed = viewEnd - viewStart < 0.999;
+  const zoomFreqBy = (factor: number) => {
+    const span = freqViewEnd - freqViewStart;
+    const next = clamp(span * factor, 0.025, 1);
+    if (next >= 0.9995) {
+      onFreqViewChange(0, 1);
+      return;
+    }
+    const center = freqViewStart + span / 2;
+    const ns = clamp(center - next / 2, 0, 1 - next);
+    onFreqViewChange(ns, ns + next);
+  };
+  const zoomed = viewEnd - viewStart < 0.999 || freqViewEnd - freqViewStart < 0.999;
   const readability = meta?.readability;
   return (
     <section className="canvas-column" aria-label="Спектрограмма и визуализация">
@@ -113,9 +134,15 @@ export function CanvasPanel({
         </div>
         <div className="tool-group tool-group-right">
           <div className="zoom-group" role="group" aria-label="Масштаб времени">
-            <IconButton icon="zoomOut" label="Уменьшить масштаб" onClick={() => zoomBy(1.28)} disabled={!zoomed} />
-            <IconButton icon="zoomIn" label="Увеличить масштаб" onClick={() => zoomBy(0.78)} />
-            <IconButton icon="fit" label="Показать весь фрагмент" onClick={() => onViewChange(0, 1)} disabled={!zoomed} />
+            <span className="zoom-axis-label" aria-hidden="true">сек</span>
+            <IconButton icon="zoomOut" label="Уменьшить масштаб времени" onClick={() => zoomBy(1.28)} disabled={viewEnd - viewStart >= 0.999} />
+            <IconButton icon="zoomIn" label="Увеличить масштаб времени" onClick={() => zoomBy(0.78)} />
+            <IconButton icon="fit" label="Показать весь фрагмент" onClick={onResetView} disabled={!zoomed} />
+          </div>
+          <div className="zoom-group" role="group" aria-label="Масштаб частот">
+            <span className="zoom-axis-label" aria-hidden="true">Гц</span>
+            <IconButton icon="zoomOut" label="Уменьшить масштаб частот" onClick={() => zoomFreqBy(1.28)} disabled={freqViewEnd - freqViewStart >= 0.999} />
+            <IconButton icon="zoomIn" label="Увеличить масштаб частот" onClick={() => zoomFreqBy(0.78)} />
           </div>
           <button type="button" className="btn btn-quiet btn-small advanced-trigger" onClick={onOpenAdvanced}>
             <Icon name="sliders" size={15} />
@@ -130,7 +157,9 @@ export function CanvasPanel({
           <div className="codec-banner-copy">
             <strong>Codec Preview: {meta.codec.codec}</strong>
             <span>
-              PCM {formatBytes(meta.codec.sourceKb * 1024)} → MP3 {formatBytes(meta.codec.encodedKb * 1024)}. График и плеер показывают декодированный файл.
+              {meta.codec.bitrateKbps > 0
+                ? `PCM ${formatBytes(meta.codec.sourceKb * 1024)} → MP3 ${formatBytes(meta.codec.encodedKb * 1024)}. График и плеер показывают декодированный файл.`
+                : `PCM ${formatBytes(meta.codec.sourceKb * 1024)} → только срез спектра. Аудио не кодируется, имитируется потеря верхней полосы.`}
             </span>
           </div>
           <button type="button" className="btn btn-secondary btn-small" onClick={onExitCodec}>Вернуться к миксу</button>
@@ -145,6 +174,8 @@ export function CanvasPanel({
           display={display}
           viewStart={viewStart}
           viewEnd={viewEnd}
+          freqViewStart={freqViewStart}
+          freqViewEnd={freqViewEnd}
           selectedLayerId={selectedLayerId}
           player={player}
           onPlotSizeChange={onPlotSizeChange}
@@ -152,6 +183,8 @@ export function CanvasPanel({
           onUpdateLayer={onUpdateLayer}
           onBeginGesture={onBeginGesture}
           onViewChange={onViewChange}
+          onFreqViewChange={onFreqViewChange}
+          onSpaceTap={onSpaceTap}
           onSplitPosChange={(pos) => onDisplayChange({ splitPos: pos })}
         />
         {readability && (

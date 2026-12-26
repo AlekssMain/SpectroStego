@@ -7,6 +7,7 @@ import {
 } from "react";
 import type {
   CarrierFilters,
+  CodecPresetId,
   DisplaySettings,
   DroneParams,
   ExportSettings,
@@ -115,7 +116,7 @@ function sanitizeProject(raw: unknown, loaded: LoadedAudio | null): Project {
     const l = (rawLayer && typeof rawLayer === "object" ? rawLayer : {}) as Partial<Layer>;
     const seed = makeLayer(Number(l.id) || index + 1, base.sampleRate, base.durationSec);
     const merged: Layer = { ...seed, ...l, id: Number(l.id) || index + 1, name: l.name || seed.name };
-    merged.kind = ["text", "image", "qr", "morse"].includes(merged.kind) ? merged.kind : "text";
+    merged.kind = ["text", "image", "qr", "morse", "brush", "none"].includes(merged.kind) ? merged.kind : "text";
     merged.minHz = clamp(Number(merged.minHz) || seed.minHz, 20, maxFrequencyHz(base.sampleRate) - 50);
     merged.maxHz = clamp(Number(merged.maxHz) || seed.maxHz, merged.minHz + 50, maxFrequencyHz(base.sampleRate));
     merged.startSec = clamp(Number(merged.startSec) || 0, 0, Math.max(0, durationBase - 0.12));
@@ -130,6 +131,14 @@ function sanitizeProject(raw: unknown, loaded: LoadedAudio | null): Project {
     merged.text = typeof merged.text === "string" ? merged.text : "";
     merged.fontId = merged.fontId || "builtin:russo";
     merged.logCompensate = Boolean(merged.logCompensate);
+    merged.brushMask = typeof merged.brushMask === "string" ? merged.brushMask : "";
+    merged.brushTool = merged.brushTool === "eraser" ? "eraser" : "brush";
+    merged.brushSize = clamp(Number(merged.brushSize) || 22, 2, 72);
+    merged.brushHardness = clamp(Number(merged.brushHardness ?? 0.65), 0, 1);
+    merged.brushOpacity = clamp(Number(merged.brushOpacity ?? 0.9), 0.05, 1);
+    merged.muted = Boolean(merged.muted);
+    merged.flipH = Boolean(merged.flipH);
+    merged.flipV = Boolean(merged.flipV);
     return merged;
   });
   const rawExport = (r.exportSettings && typeof r.exportSettings === "object" ? r.exportSettings : {}) as Partial<ExportSettings>;
@@ -149,6 +158,7 @@ function sanitizeProject(raw: unknown, loaded: LoadedAudio | null): Project {
     layers,
     payloadGainDb: clamp(Number(r.payloadGainDb ?? -18), -48, 0),
     stereoWidth: clamp(Number(r.stereoWidth ?? 0), 0, 100),
+    carrierGainDb: clamp(Number(r.carrierGainDb ?? 0), -24, 12),
     phaseSeed: (Number(r.phaseSeed ?? 0x51a7) >>> 0) || 0x51a7,
     exportSettings,
   };
@@ -197,8 +207,11 @@ export default function App() {
   const [rendering, setRendering] = useState(false);
   const [viewStart, setViewStart] = useState(0);
   const [viewEnd, setViewEnd] = useState(1);
+  const [freqViewStart, setFreqViewStart] = useState(0);
+  const [freqViewEnd, setFreqViewEnd] = useState(1);
   const [plotSize, setPlotSize] = useState({ w: 1000, h: 600 });
   const [useCodec, setUseCodec] = useState(false);
+  const [codecPreset, setCodecPreset] = useState<CodecPresetId>("mp3_128");
   const [glyphWarning, setGlyphWarning] = useState<string[]>([]);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [advancedOpen, setAdvancedOpen] = useState(false);
@@ -227,7 +240,7 @@ export default function App() {
   const activeLayer = useMemo(() => project.layers.find((l) => l.id === selectedLayerId) ?? project.layers[0] ?? null, [project.layers, selectedLayerId]);
   const safeSelectedId = activeLayer?.id ?? 0;
   const handlePlayerError = useCallback((message: string) => addToast({ tone: "error", title: "Плеер", detail: message }), [addToast]);
-  const player = usePlayer({ meta: renderData?.meta ?? null, useCodec, onError: handlePlayerError });
+  const player = usePlayer({ meta: renderData?.meta ?? null, useCodec, codecPreset, onError: handlePlayerError });
 
   const playerRef = useRef(player);
   playerRef.current = player;
@@ -257,6 +270,18 @@ export default function App() {
     setViewStart(s);
     setViewEnd(e);
   }, []);
+  const handleFreqViewChange = useCallback((start: number, end: number) => {
+    const s = clamp(start, 0, 0.999);
+    const e = clamp(end, s + 0.001, 1);
+    setFreqViewStart(s);
+    setFreqViewEnd(e);
+  }, []);
+  const resetView = useCallback(() => {
+    setViewStart(0);
+    setViewEnd(1);
+    setFreqViewStart(0);
+    setFreqViewEnd(1);
+  }, []);
   const handlePlotSizeChange = useCallback((w: number, h: number) => {
     setPlotSize((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
   }, []);
@@ -272,6 +297,8 @@ export default function App() {
     setRenderData(null);
     setViewStart(0);
     setViewEnd(1);
+    setFreqViewStart(0);
+    setFreqViewEnd(1);
     setBannerDismissed(false);
     setLongTrackDismissed(false);
     setGlyphWarning([]);
@@ -344,6 +371,8 @@ export default function App() {
       setRenderData(null);
       setViewStart(0);
       setViewEnd(1);
+      setFreqViewStart(0);
+      setFreqViewEnd(1);
       addToast({ tone: "success", title: "Частота поднята до 44 100 Гц", detail: "Сетка частот для слоёв расширена. Исходный файл на диске не изменён." });
     } catch (error) {
       showOpenError("Апсемплинг не выполнен", error);
@@ -438,7 +467,7 @@ export default function App() {
     }, coalesceKey);
   }, [history.commit]);
 
-  const updateSynth = useCallback((patch: Partial<Pick<Project, "payloadGainDb" | "stereoWidth">>, coalesceKey?: string) => {
+  const updateSynth = useCallback((patch: Partial<Pick<Project, "payloadGainDb" | "stereoWidth" | "carrierGainDb">>, coalesceKey?: string) => {
     history.commit((draft) => {
       Object.assign(draft, patch);
       return draft;
@@ -487,14 +516,15 @@ export default function App() {
   const changeKind = useCallback((id: number, kind: Layer["kind"]) => {
     const exist = projectRef.current.layers.find((l) => l.id === id);
     if (!exist) return;
-    // После смены типа контента пропорции растра меняются: подгоняем длительность под новый рисунок.
-    pendingAutoFitRef.current = true;
+    const target: Layer["kind"] = kind !== "none" && exist.kind === kind ? "none" : kind;
+    if (target === exist.kind) return;
+    pendingAutoFitRef.current = target !== "brush" && target !== "none";
     history.commit((draft) => {
       const layer = draft.layers.find((l) => l.id === id);
       if (!layer) return draft;
-      layer.kind = kind;
-      if (kind === "qr" && layer.text.trim() === "") layer.text = "https://example.org/key";
-      if (kind === "morse" && layer.text.trim() === "") layer.text = "SOS SPECTRO";
+      layer.kind = target;
+      if (target === "qr" && layer.text.trim() === "") layer.text = "https://example.org/key";
+      if (target === "morse" && layer.text.trim() === "") layer.text = "SOS SPECTRO";
       return draft;
     });
   }, [history.commit]);
@@ -524,6 +554,9 @@ export default function App() {
     playerRef.current.setMode(mode);
     if (mode !== "mix") setUseCodec(false);
   }, []);
+  const handleOpenHelp = useCallback(() => {
+    api.openHelpWindow().catch((error) => showOpenError("Не удалось открыть справку", error));
+  }, [showOpenError]);
 
   // Первичная загрузка шрифтов.
   useEffect(() => {
@@ -572,6 +605,8 @@ export default function App() {
           setSelectedLayerId(session.selectedLayerId && restored.layers.some((l) => l.id === session.selectedLayerId) ? session.selectedLayerId : restored.layers[0]?.id ?? null);
           setViewStart(0);
           setViewEnd(1);
+          setFreqViewStart(0);
+          setFreqViewEnd(1);
           pendingAutoFitRef.current = false;
           addToast({
             tone: "info",
@@ -632,6 +667,7 @@ export default function App() {
       previewWidth: Math.round(clamp(plotSize.w || 1000, 320, 1800)),
       split: display.split,
       useCodec,
+      codecPreset,
     };
     setRendering(true);
     const timer = window.setTimeout(async () => {
@@ -653,7 +689,7 @@ export default function App() {
       }
     }, 75);
     return () => window.clearTimeout(timer);
-  }, [loaded, project, display.fftSize, display.windowKind, viewStart, viewEnd, display.split, plotSize.w, useCodec, addToast]);
+  }, [loaded, project, display.fftSize, display.windowKind, viewStart, viewEnd, display.split, plotSize.w, useCodec, codecPreset, addToast]);
 
   // Авто-пропорции после первого рендера нового слоя или подложки.
   useEffect(() => {
@@ -690,6 +726,8 @@ export default function App() {
       prevClipRef.current = clipDuration;
       setViewStart(0);
       setViewEnd(1);
+      setFreqViewStart(0);
+      setFreqViewEnd(1);
       playerRef.current.seek(0);
     }
   }, [clipDuration, loaded]);
@@ -747,6 +785,8 @@ export default function App() {
       setSelectedLayerId(restored.layers[0]?.id ?? null);
       setViewStart(0);
       setViewEnd(1);
+      setFreqViewStart(0);
+      setFreqViewEnd(1);
       setUseCodec(false);
       playerRef.current.stop();
       pendingAutoFitRef.current = false;
@@ -775,7 +815,8 @@ export default function App() {
       const target = await api.chooseExportPath(suggested, ext);
       if (!target) return false;
       const sandboxTags = settings.tags.filter((t) => t.key.trim() && t.value.trim());
-      const result = await api.exportAudio(projectRef.current, { ...settings }, target);
+      const bypassPayload = playerRef.current.mode === "bypass";
+      const result = await api.exportAudio(projectRef.current, { ...settings, bypassPayload }, target);
       setExportOpen(false);
       const metaNote = settings.stripMetadata
         ? sandboxTags.length > 0
@@ -785,7 +826,7 @@ export default function App() {
       addToast({
         tone: "success",
         title: `${result.format.toUpperCase()} готов`,
-        detail: `${sourceStem(result.path, "mix")} · ${formatKHz(result.sampleRate)} · ${result.bitDepth} бит · ${formatBytes(result.fileBytes)} · пик ${signed(result.peakDb, 2)} dBFS · ${metaNote}`,
+        detail: `${sourceStem(result.path, "mix")} · ${formatKHz(result.sampleRate)} · ${result.bitDepth} бит · ${formatBytes(result.fileBytes)} · пик ${signed(result.peakDb, 2)} dBFS · ${bypassPayload ? "чистая подложка, Bypass · " : ""}${metaNote}`,
       });
       return true;
     } catch (error) {
@@ -832,9 +873,13 @@ export default function App() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const typing = isTextEditingTarget(e.target);
-      const targetTag = e.target instanceof HTMLElement ? e.target.tagName : "";
       const mod = e.ctrlKey || e.metaKey;
       const key = e.key.toLowerCase();
+      if (e.key === "F1") {
+        e.preventDefault();
+        void handleOpenHelp();
+        return;
+      }
       if (mod && key === "z") {
         if (typing) return;
         e.preventDefault();
@@ -866,13 +911,6 @@ export default function App() {
         return;
       }
       if (typing || mod || e.altKey) return;
-      if (e.code === "Space") {
-        if (targetTag === "BUTTON") return;
-        if (!loadedRef.current) return;
-        e.preventDefault();
-        playerRef.current.togglePlay();
-        return;
-      }
       if (!loadedRef.current) return;
       if (key === "s" || key === "ы") {
         e.preventDefault();
@@ -884,7 +922,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [history.undo, history.redo, handleOpenAudio, handlePasteImage, handleModeChange, opening]);
+  }, [history.undo, history.redo, handleOpenAudio, handlePasteImage, handleModeChange, handleOpenHelp, opening]);
 
   const updateDisplayExport = useCallback((settings: ExportSettings) => updateExportSettings(settings, "export-settings"), [updateExportSettings]);
   const phaseSeed = project.phaseSeed;
@@ -922,11 +960,17 @@ export default function App() {
                   ? `Низкая частота: ${formatKHz(loaded.sampleRate)}. Верхний диапазон недоступен для слоёв.`
                   : `Выше ~${formatKHz(loaded.estimatedCutoffHz)} спектр почти пуст, как у старого MP3.`}
               </strong>
-              <span>Рекомендуем апсемплинг до 44 100 Гц перед встраиванием. Он не вернёт потерянные частоты, но расширит безопасную сетку до {formatKHz(44100 / 2 - 500)}.</span>
+              <span>
+                {loaded.sampleRate < 44100
+                  ? `Рекомендуем апсемплинг до 44 100 Гц перед встраиванием. Он не вернёт потерянные частоты, но расширит безопасную сетку до ${formatKHz(44100 / 2 - 500)}.`
+                  : "Верхняя полоса уже потеряна в исходнике. Апсемплинг её не восстановит; для слоёв доступна только оставшаяся часть спектра."}
+              </span>
             </div>
-            <button type="button" className="btn btn-secondary btn-small" onClick={handleUpsample} disabled={upsampling}>
-              {upsampling ? "Апсемплирую…" : "Апсемплировать до 44 100 Гц"}
-            </button>
+            {loaded.sampleRate < 44100 && (
+              <button type="button" className="btn btn-secondary btn-small" onClick={handleUpsample} disabled={upsampling}>
+                {upsampling ? "Апсемплирую…" : "Апсемплировать до 44 100 Гц"}
+              </button>
+            )}
             <IconButton icon="close" label="Скрыть предупреждение" onClick={() => setBannerDismissed(true)} />
           </div>
         )}
@@ -939,10 +983,15 @@ export default function App() {
           rendering={rendering}
           viewStart={viewStart}
           viewEnd={viewEnd}
+          freqViewStart={freqViewStart}
+          freqViewEnd={freqViewEnd}
           selectedLayerId={safeSelectedId}
           player={player}
           onDisplayChange={patchDisplay}
           onViewChange={handleViewChange}
+          onFreqViewChange={handleFreqViewChange}
+          onResetView={resetView}
+          onSpaceTap={player.togglePlay}
           onPlotSizeChange={handlePlotSizeChange}
           onSelectLayer={setSelectedLayerId}
           onUpdateLayer={updateLayer}
@@ -972,6 +1021,7 @@ export default function App() {
         onAutoProportion={autoFitActive}
         onOpenImage={handleOpenImage}
         onPasteImage={handlePasteImage}
+        onOpenDrone={() => setDroneOpen(true)}
         onSavePreset={handleSavePreset}
         onLoadPreset={handleLoadPreset}
       />
@@ -1003,6 +1053,7 @@ export default function App() {
         onUndo={history.undo}
         onRedo={history.redo}
         onModeChange={handleModeChange}
+        onOpenHelp={handleOpenHelp}
       />
       {workspace}
       {dragActive && loaded && (
@@ -1025,6 +1076,7 @@ export default function App() {
         loaded={loaded}
         meta={renderData?.meta ?? null}
         exporting={exporting}
+        bypassActive={player.mode === "bypass"}
         onClose={() => { if (!exporting) setExportOpen(false); }}
         onSettingsChange={updateDisplayExport}
         onExport={runExport}
@@ -1036,6 +1088,7 @@ export default function App() {
         phaseSeed={phaseSeed}
         meta={renderData?.meta ?? null}
         useCodec={useCodec}
+        codecPreset={codecPreset}
         onClose={() => setAdvancedOpen(false)}
         onDisplayChange={patchDisplay}
         onReseedPhase={() => {
@@ -1049,6 +1102,7 @@ export default function App() {
         onLogCompensate={(layerId, value) => updateLayer(layerId, { logCompensate: value })}
         onStartCodec={() => { setUseCodec(true); setAdvancedOpen(false); }}
         onExitCodec={() => setUseCodec(false)}
+        onCodecPresetChange={(preset) => setCodecPreset(preset)}
       />
       <Toasts toasts={toasts} onDismiss={dismissToast} />
     </div>
