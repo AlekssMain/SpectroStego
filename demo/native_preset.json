@@ -1,0 +1,66 @@
+{
+  "app": "SpectroStego",
+  "version": 1,
+  "project": {
+    "filters": {
+      "lowPassEnabled": true,
+      "lowPassHz": 2300,
+      "lowPassSlope": 24,
+      "spectralCarve": false,
+      "trimStartSec": 0,
+      "trimEndSec": 12,
+      "fadeInSec": 0.03,
+      "fadeOutSec": 0.04
+    },
+    "layers": [
+      {
+        "id": 1,
+        "name": "Слой 01",
+        "kind": "text",
+        "text": "SPECTRO",
+        "fontId": "builtin:russo",
+        "fontSize": 132,
+        "tracking": 2,
+        "lineHeight": 1.12,
+        "outline": 1.25,
+        "imagePath": null,
+        "invert": false,
+        "brightness": 0,
+        "contrast": 0.35,
+        "gamma": 1,
+        "minHz": 5200,
+        "maxHz": 12600,
+        "startSec": 0.42,
+        "durationSec": 10.86,
+        "logCompensate": false
+      }
+    ],
+    "payloadGainDb": -18,
+    "stereoWidth": 0,
+    "phaseSeed": 20903,
+    "exportSettings": {
+      "format": "flac",
+      "bitDepth": 16,
+      "sampleRate": 44100,
+      "stripMetadata": true,
+      "tags": []
+    }
+  },
+  "display": {
+    "fftSize": 2048,
+    "windowKind": "hann",
+    "palette": "magma",
+    "freqScale": "linear",
+    "dbFloor": -82,
+    "dbCeil": -8,
+    "split": false,
+    "splitPos": 0.5
+  },
+  "droneParams": {
+    "baseHz": 58,
+    "durationSec": 12,
+    "modulation": 0.58,
+    "saturation": 0.32,
+    "sampleRate": 44100
+  }
+}

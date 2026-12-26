@@ -1,0 +1,959 @@
+use anyhow::{anyhow, bail, Result};
+use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use std::time::Instant;
+
+use crate::audio::{self, AudioBuffer};
+use crate::dsp::{self, CarveRegion, Raster, SynthSpec};
+use crate::export::{self, CodecPreview};
+use crate::model::*;
+use crate::payload;
+
+struct Carrier {
+    buffer: AudioBuffer,
+    uid: u64,
+    original_path: Option<String>,
+    name: String,
+    upsampled: bool,
+}
+
+struct FilteredCarrier {
+    key: String,
+    original: AudioBuffer,
+    processed: AudioBuffer,
+}
+
+#[derive(Clone)]
+struct CachedLayer {
+    samples: Vec<f32>,
+    raster_width: u32,
+    raster_height: u32,
+}
+
+struct MixSnapshot {
+    key: String,
+    revision: u64,
+    mix: Vec<f32>,
+    bypass: Vec<f32>,
+    solo: Vec<f32>,
+    sample_rate: u32,
+    output_peak_db: f32,
+    true_peak_db: f32,
+    limiter_reduction_db: f32,
+}
+
+struct CodecCache {
+    key: String,
+    preview: CodecPreview,
+}
+
+#[derive(Default)]
+struct LayerBuild {
+    keys: Vec<(usize, Option<String>, Option<(u32, u32)>)>,
+    warnings: Vec<String>,
+    synth_ms: f32,
+}
+
+pub struct Engine {
+    carrier: Option<Carrier>,
+    next_uid: u64,
+    filtered: Option<FilteredCarrier>,
+    layer_cache: HashMap<String, CachedLayer>,
+    layer_lru: VecDeque<String>,
+    last_mix: Option<MixSnapshot>,
+    codec: Option<CodecCache>,
+    last_synth_ms: f32,
+    next_mix_rev: u64,
+}
+
+impl Engine {
+    pub fn new() -> Self {
+        Self {
+            carrier: None,
+            next_uid: 1,
+            filtered: None,
+            layer_cache: HashMap::new(),
+            layer_lru: VecDeque::new(),
+            last_mix: None,
+            codec: None,
+            last_synth_ms: 0.0,
+            next_mix_rev: 1,
+        }
+    }
+
+    fn reset_dsp_caches(&mut self) {
+        self.filtered = None;
+        self.layer_cache.clear();
+        self.layer_lru.clear();
+        self.last_mix = None;
+        self.codec = None;
+        self.last_synth_ms = 0.0;
+    }
+
+    pub fn load_file(&mut self, path: &str) -> Result<LoadedAudio> {
+        let buffer = audio::decode_audio(path).map_err(|e| anyhow!("{e:#}"))?;
+        let name = std::path::Path::new(path)
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("audio")
+            .to_string();
+        self.set_carrier(buffer, Some(path.to_string()), name, false, Some(path.to_string()));
+        let carrier = self.carrier.as_ref().unwrap();
+        let mut info = audio::loaded_info(&carrier.buffer, carrier.original_path.clone(), carrier.name.clone(), "file");
+        if carrier.upsampled {
+            info.suggest_upsample = false;
+        }
+        Ok(info)
+    }
+
+    fn set_carrier(&mut self, buffer: AudioBuffer, original_path: Option<String>, name: String, upsampled: bool, _keep_path: Option<String>) {
+        let uid = self.next_uid;
+        self.next_uid += 1;
+        self.reset_dsp_caches();
+        self.carrier = Some(Carrier {
+            buffer,
+            uid,
+            original_path,
+            name,
+            upsampled,
+        });
+    }
+
+    pub fn generate_drone(&mut self, params: &DroneParams) -> Result<LoadedAudio> {
+        let buffer = audio::generate_drone(params);
+        let name = format!("drone_{}Hz_{}s", params.base_hz.round() as u32, params.duration_sec.round() as u32);
+        self.set_carrier(buffer, None, name.clone(), false, None);
+        let carrier = self.carrier.as_ref().unwrap();
+        let mut info = audio::loaded_info(&carrier.buffer, None, name, "drone");
+        info.suggest_upsample = false;
+        Ok(info)
+    }
+
+    pub fn convert_rate(&mut self, target_rate: u32) -> Result<LoadedAudio> {
+        let target = match target_rate {
+            44100 | 48000 => target_rate,
+            _ => bail!("Апсемплинг доступен только до 44 100 или 48 000 Гц"),
+        };
+        let carrier = self.carrier.as_ref().ok_or_else(|| anyhow!("Аудио ещё не загружено"))?;
+        let converted = audio::resample(&carrier.buffer, target)?;
+        let original_path = carrier.original_path.clone();
+        let name = carrier.name.clone();
+        let same = original_path.is_some();
+        self.set_carrier(converted, original_path, name.clone(), true, None);
+        let carrier = self.carrier.as_ref().unwrap();
+        let mut info = audio::loaded_info(&carrier.buffer, if same { carrier.original_path.clone() } else { None }, name, "upsampled");
+        info.suggest_upsample = false;
+        Ok(info)
+    }
+
+    pub fn carrier_info(&self) -> Option<LoadedAudio> {
+        let carrier = self.carrier.as_ref()?;
+        let mut info = audio::loaded_info(
+            &carrier.buffer,
+            if carrier.original_path.is_some() { carrier.original_path.clone() } else { None },
+            carrier.name.clone(),
+            if carrier.upsampled { "upsampled" } else if carrier.original_path.is_some() { "file" } else { "drone" },
+        );
+        if carrier.upsampled {
+            info.suggest_upsample = false;
+        }
+        Some(info)
+    }
+
+    fn effective_trim(&self, project: &Project) -> (f32, f32, f32) {
+        let total = self
+            .carrier
+            .as_ref()
+            .map(|c| c.buffer.duration_sec())
+            .unwrap_or(0.0);
+        let start = project.filters.trim_start_sec.clamp(0.0, (total - 0.1).max(0.0));
+        let mut end = if project.filters.trim_end_sec <= 0.0 {
+            total
+        } else {
+            project.filters.trim_end_sec.clamp(0.0, total)
+        };
+        if end <= start + 0.1 {
+            end = total;
+        }
+        let start = start.min((end - 0.1).max(0.0));
+        (start, end, total)
+    }
+
+    fn ensure_filtered(&mut self, project: &Project) -> Result<()> {
+        let carrier = self.carrier.as_ref().ok_or_else(|| anyhow!("Сначала загрузите аудио или создайте дрон"))?;
+        let (trim_start, trim_end, _) = self.effective_trim(project);
+        let clip_duration = (trim_end - trim_start).max(0.05);
+        let mut carve_regions: Vec<CarveRegion> = Vec::new();
+        if project.filters.spectral_carve {
+            for layer in project.layers.iter().take(5) {
+                let s = layer.start_sec.clamp(0.0, clip_duration);
+                let e = (layer.start_sec + layer.duration_sec).clamp(s + 0.02, clip_duration);
+                let min_hz = layer.min_hz.clamp(20.0, carrier.buffer.sample_rate as f32 * 0.5 - 500.0);
+                let max_hz = layer.max_hz.clamp(min_hz + 50.0, carrier.buffer.sample_rate as f32 * 0.5 - 500.0);
+                carve_regions.push(CarveRegion { start_sec: s, end_sec: e, min_hz, max_hz });
+            }
+        }
+        let key = serde_json::to_string(&(
+            carrier.uid,
+            trim_start,
+            trim_end,
+            project.filters.low_pass_enabled,
+            project.filters.low_pass_hz,
+            project.filters.low_pass_slope,
+            project.filters.spectral_carve,
+            &carve_regions,
+        ))?;
+        if self.filtered.as_ref().is_some_and(|f| f.key == key) {
+            return Ok(());
+        }
+        let original = audio::trim(&carrier.buffer, trim_start, trim_end);
+        let mut processed = original.clone();
+        if project.filters.low_pass_enabled {
+            processed = audio::lowpass(&processed, project.filters.low_pass_hz, project.filters.low_pass_slope);
+        }
+        if project.filters.spectral_carve && !carve_regions.is_empty() {
+            processed = dsp::spectral_carve(&processed, &carve_regions);
+        }
+        self.filtered = Some(FilteredCarrier { key, original, processed });
+        Ok(())
+    }
+
+    fn layer_key(layer: &Layer, project: &Project, sr: u32) -> String {
+        #[derive(serde::Serialize)]
+        struct Key<'a> {
+            id: u32,
+            kind: &'a PayloadKind,
+            text: &'a str,
+            font_id: &'a str,
+            font_size: f32,
+            tracking: f32,
+            line_height: f32,
+            outline: f32,
+            image_path: &'a Option<String>,
+            invert: bool,
+            brightness: f32,
+            contrast: f32,
+            gamma: f32,
+            min_hz: f32,
+            max_hz: f32,
+            duration_sec: f32,
+            log_compensate: bool,
+            sr: u32,
+            stereo_width: f32,
+            phase_seed: u32,
+        }
+        let k = Key {
+            id: layer.id,
+            kind: &layer.kind,
+            text: &layer.text,
+            font_id: &layer.font_id,
+            font_size: layer.font_size,
+            tracking: layer.tracking,
+            line_height: layer.line_height,
+            outline: layer.outline,
+            image_path: &layer.image_path,
+            invert: layer.invert,
+            brightness: layer.brightness,
+            contrast: layer.contrast,
+            gamma: layer.gamma,
+            min_hz: layer.min_hz,
+            max_hz: layer.max_hz,
+            duration_sec: layer.duration_sec,
+            log_compensate: layer.log_compensate,
+            sr,
+            stereo_width: project.stereo_width,
+            phase_seed: project.phase_seed,
+        };
+        serde_json::to_string(&k).unwrap_or_default()
+    }
+
+    fn touch_lru(&mut self, key: &str) {
+        self.layer_lru.retain(|k| k != key);
+        self.layer_lru.push_back(key.to_string());
+        while self.layer_lru.len() > 12 {
+            if let Some(oldest) = self.layer_lru.pop_front() {
+                self.layer_cache.remove(&oldest);
+            }
+        }
+    }
+
+    fn ensure_layers(&mut self, project: &Project, clip_duration: f32, sr: u32, cancel: &(dyn Fn() -> bool + Sync)) -> Result<LayerBuild> {
+        let mut build = LayerBuild::default();
+        for (idx, layer) in project.layers.iter().take(5).enumerate() {
+            if cancel() {
+                bail!("cancelled");
+            }
+            if let Err(e) = dsp::validate_frequency_range(layer.min_hz, layer.max_hz, sr) {
+                build.warnings.push(format!("Слой {}: {e}", idx + 1));
+                build.keys.push((idx, None, None));
+                continue;
+            }
+            if layer.start_sec < 0.0 || layer.duration_sec < 0.12 {
+                build.warnings.push(format!("Слой {}: некорректная позиция или длительность", idx + 1));
+                build.keys.push((idx, None, None));
+                continue;
+            }
+            if layer.start_sec >= clip_duration {
+                build.warnings.push(format!("Слой {} начинается за пределами рабочего фрагмента", idx + 1));
+            } else if layer.start_sec + layer.duration_sec > clip_duration + 0.01 {
+                build.warnings.push(format!("Слой {} выходит за границу рабочего фрагмента и будет обрезан при экспорте", idx + 1));
+            }
+            let key = Self::layer_key(layer, project, sr);
+            if self.layer_cache.contains_key(&key) {
+                self.touch_lru(&key);
+                if let Some(entry) = self.layer_cache.get(&key) {
+                    build.keys.push((idx, Some(key.clone()), Some((entry.raster_width, entry.raster_height))));
+                }
+                continue;
+            }
+            let raster = match payload::build_raster(layer) {
+                Ok(r) => r,
+                Err(e) => {
+                    build.warnings.push(format!("Слой {}: {e}", idx + 1));
+                    build.keys.push((idx, None, None));
+                    continue;
+                }
+            };
+            let spec = SynthSpec {
+                sample_rate: sr,
+                min_hz: layer.min_hz,
+                max_hz: layer.max_hz,
+                duration_sec: layer.duration_sec,
+                stereo_width: project.stereo_width,
+                log_compensate: layer.log_compensate,
+                phase_seed: project.phase_seed,
+                layer_id: layer.id,
+            };
+            let synth_start = Instant::now();
+            let samples = match dsp::synthesize_layer(&raster, &spec, cancel) {
+                Ok(s) => s,
+                Err(e) if e.to_string().contains("cancelled") => bail!("cancelled"),
+                Err(e) => {
+                    build.warnings.push(format!("Слой {}: {e}", idx + 1));
+                    build.keys.push((idx, None, None));
+                    continue;
+                }
+            };
+            build.synth_ms += synth_start.elapsed().as_secs_f32() * 1000.0;
+            let rw = raster.width as u32;
+            let rh = raster.height as u32;
+            self.layer_cache.insert(key.clone(), CachedLayer { samples, raster_width: rw, raster_height: rh });
+            self.touch_lru(&key);
+            build.keys.push((idx, Some(key), Some((rw, rh))));
+        }
+        Ok(build)
+    }
+
+    fn ensure_mix(&mut self, project: &Project, build: &LayerBuild) -> Result<()> {
+        let carrier = self.carrier.as_ref().ok_or_else(|| anyhow!("Нет аудио"))?;
+        let key = format!("{}:{}", carrier.uid, serde_json::to_string(project)?);
+        if self.last_mix.as_ref().is_some_and(|m| m.key == key) {
+            return Ok(());
+        }
+        let filtered = self.filtered.as_ref().ok_or_else(|| anyhow!("Подложка не подготовлена"))?;
+        let sr = filtered.processed.sample_rate;
+        let frames = filtered.processed.frames();
+        let gain = 10.0_f32.powf(project.payload_gain_db.clamp(-48.0, 0.0) / 20.0);
+        let mut solo = vec![0.0_f32; frames * 2];
+        for (idx, key, _) in &build.keys {
+            if let Some(k) = key {
+                if let Some(entry) = self.layer_cache.get(k) {
+                    let start_frame = (project.layers[*idx].start_sec.max(0.0) * sr as f32).round() as usize;
+                    dsp::add_layer_at(&mut solo, &entry.samples, start_frame, gain);
+                }
+            }
+        }
+        let mut mix = filtered.processed.samples.clone();
+        for (m, p) in mix.iter_mut().zip(solo.iter()) {
+            *m += *p;
+        }
+        let mut bypass = filtered.processed.samples.clone();
+        audio::apply_fades(&mut mix, sr, project.filters.fade_in_sec, project.filters.fade_out_sec);
+        audio::apply_fades(&mut solo, sr, project.filters.fade_in_sec, project.filters.fade_out_sec);
+        audio::apply_fades(&mut bypass, sr, project.filters.fade_in_sec, project.filters.fade_out_sec);
+        let stats = audio::soft_limit(&mut mix);
+        audio::soft_limit(&mut solo);
+        audio::soft_limit(&mut bypass);
+        let true_peak_db = 20.0 * audio::true_peak_4x(&mix).max(1e-10).log10();
+        let revision = self.next_mix_rev;
+        self.next_mix_rev += 1;
+        self.last_mix = Some(MixSnapshot {
+            key,
+            revision,
+            mix,
+            bypass,
+            solo,
+            sample_rate: sr,
+            output_peak_db: stats.output_peak_db,
+            true_peak_db,
+            limiter_reduction_db: stats.applied_reduction_db,
+        });
+        Ok(())
+    }
+
+    fn ensure_codec(&mut self) -> Result<()> {
+        let mix = self.last_mix.as_ref().ok_or_else(|| anyhow!("Микс ещё не готов"))?;
+        if self.codec.as_ref().is_some_and(|c| c.key == mix.key) {
+            return Ok(());
+        }
+        let buffer = AudioBuffer {
+            sample_rate: mix.sample_rate,
+            samples: mix.mix.clone(),
+            original_channels: 2,
+        };
+        let preview = export::mp3_128_roundtrip(&buffer).map_err(|e| anyhow!("{e:#}"))?;
+        self.codec = Some(CodecCache { key: mix.key.clone(), preview });
+        Ok(())
+    }
+
+    fn readability(
+        &self,
+        project: &Project,
+        build: &LayerBuild,
+        sr: u32,
+        gain_linear: f32,
+    ) -> Vec<LayerReading> {
+        let Some(filtered) = self.filtered.as_ref() else {
+            return vec![];
+        };
+        let mut readings = Vec::new();
+        for (idx, key, _) in &build.keys {
+            let (Some(key), Some(layer)) = (key, project.layers.get(*idx)) else {
+                continue;
+            };
+            let Some(entry) = self.layer_cache.get(key) else {
+                continue;
+            };
+            readings.push(dsp::readability_reading(
+                layer.id,
+                &entry.samples,
+                &filtered.processed.samples,
+                sr,
+                layer.start_sec,
+                layer.duration_sec,
+                layer.min_hz,
+                layer.max_hz,
+                gain_linear,
+            ));
+        }
+        readings
+    }
+
+    /// Главный рендер: кэши → микширование → (опционально) codec round-trip → бинарная спектрограмма.
+    pub fn render(&mut self, req: &RenderRequest, cancel: &(dyn Fn() -> bool + Sync), epoch: u64) -> Result<Vec<u8>> {
+        let started = Instant::now();
+        if cancel() {
+            bail!("cancelled");
+        }
+        let fft_size = match req.fft_size {
+            1024 | 2048 | 4096 | 8192 => req.fft_size as usize,
+            _ => 2048,
+        };
+        if self.carrier.is_none() {
+            bail!("Сначала загрузите аудио");
+        }
+        let (trim_start, trim_end, total_src) = self.effective_trim(&req.project);
+        let clip_duration = (trim_end - trim_start).max(0.05);
+        let _ = total_src;
+        self.ensure_filtered(&req.project)?;
+        if cancel() {
+            bail!("cancelled");
+        }
+        let sr = self.filtered.as_ref().unwrap().processed.sample_rate;
+        let build = self.ensure_layers(&req.project, clip_duration, sr, cancel)?;
+        if cancel() {
+            bail!("cancelled");
+        }
+        self.ensure_mix(&req.project, &build)?;
+        let mut warnings = build.warnings.clone();
+        let gain_linear = 10.0_f32.powf(req.project.payload_gain_db.clamp(-48.0, 0.0) / 20.0);
+        let readings = self.readability(&req.project, &build, sr, gain_linear);
+        let overall = if readings.iter().any(|r| r.level == "dim") {
+            readings.iter().find(|r| r.level == "dim").cloned()
+        } else if readings.iter().any(|r| r.level == "bright") {
+            readings.iter().find(|r| r.level == "bright").cloned()
+        } else {
+            readings.first().cloned()
+        };
+        if let Some(m) = self.last_mix.as_ref() {
+            if m.limiter_reduction_db > 0.1 {
+                warnings.push(format!(
+                    "Лимитер смягчил пики на {:.1} дБ: пик до лимитера {:.1} dBFS",
+                    m.limiter_reduction_db,
+                    m.output_peak_db + m.limiter_reduction_db
+                ));
+            }
+        }
+        // Толщина штрихов против разрешения выбранного FFT.
+        for (idx, _, dims) in &build.keys {
+            let (Some(layer), Some((rw, rh))) = (req.project.layers.get(*idx), dims) else {
+                continue;
+            };
+            let raster = Raster { width: *rw as usize, height: *rh as usize, data: vec![1.0; (*rw * *rh) as usize] };
+            let stroke_hz = payload::estimated_stroke_hz(layer, &raster, sr);
+            let bin_hz = sr as f32 / fft_size as f32;
+            if stroke_hz < bin_hz * 1.05 && matches!(layer.kind, PayloadKind::Text | PayloadKind::Morse) {
+                warnings.push(format!(
+                    "Слой {}: штрихи тоньше разрешения FFT ({:.0} Гц). Уменьшите FFT, увеличьте диапазон частот или толщину.",
+                    idx + 1, bin_hz
+                ));
+            }
+        }
+
+        let mut active_preview = "mix".to_string();
+        let mut codec_meta: Option<CodecMeta> = None;
+        if req.use_codec {
+            match self.ensure_codec() {
+                Ok(()) => {
+                    active_preview = "codec".into();
+                    codec_meta = self.codec.as_ref().map(|c| c.preview.meta.clone());
+                }
+                Err(e) => warnings.push(format!("Codec Preview недоступен: {e}")),
+            }
+        }
+        let width = req.preview_width.clamp(240, 1800) as usize;
+        let height = fft_size / 2;
+        let start_sec = req.view_start_sec.clamp(0.0, (clip_duration - 0.01).max(0.0));
+        let end_sec = req.view_end_sec.clamp(start_sec + 0.01, clip_duration);
+
+        let cancel_closure = || cancel();
+        let (right_bytes, original_bytes) = {
+            let snapshot = self.last_mix.as_ref().unwrap();
+            let right = if active_preview == "codec" {
+                let decoded = &self.codec.as_ref().unwrap().preview.decoded;
+                dsp::spectrogram_bytes(
+                    decoded,
+                    start_sec,
+                    end_sec,
+                    width,
+                    fft_size,
+                    req.window,
+                    &cancel_closure,
+                )
+            } else {
+                dsp::spectrogram_bytes_slice(
+                    &snapshot.mix,
+                    sr,
+                    start_sec,
+                    end_sec,
+                    width,
+                    fft_size,
+                    req.window,
+                    &cancel_closure,
+                )
+            }
+            .map_err(|e| anyhow!("{e:#}"))?;
+            let left = if req.split {
+                let filtered = self.filtered.as_ref().unwrap();
+                Some(
+                    dsp::spectrogram_bytes(
+                        &filtered.original,
+                        start_sec,
+                        end_sec,
+                        width,
+                        fft_size,
+                        req.window,
+                        &cancel_closure,
+                    )
+                    .map_err(|e| anyhow!("{e:#}"))?,
+                )
+            } else {
+                None
+            };
+            (right, left)
+        };
+        if cancel() {
+            bail!("cancelled");
+        }
+        let snapshot = self.last_mix.as_ref().unwrap();
+        let layer_rasters = build
+            .keys
+            .iter()
+            .filter_map(|(idx, _, dims)| {
+                dims.map(|(w, h)| RasterInfo {
+                    layer_id: req.project.layers.get(*idx).map(|l| l.id).unwrap_or(0),
+                    width: w,
+                    height: h,
+                })
+            })
+            .collect();
+        let meta = RenderMeta {
+            render_id: epoch,
+            audio_revision: snapshot.revision,
+            width: width as u32,
+            height: height as u32,
+            has_original: req.split,
+            sample_rate: sr,
+            duration_sec: clip_duration,
+            nyquist_hz: sr as f32 * 0.5,
+            max_freq_hz: sr as f32 * 0.5 - 500.0,
+            peak_db: snapshot.output_peak_db,
+            true_peak_db: snapshot.true_peak_db,
+            readability: overall,
+            layer_readings: readings,
+            layer_rasters,
+            warnings,
+            render_ms: started.elapsed().as_secs_f32() * 1000.0,
+            synth_ms: build.synth_ms,
+            active_preview,
+            codec: codec_meta,
+        };
+        let json = serde_json::to_vec(&meta)?;
+        let mut out = Vec::with_capacity(12 + json.len() + right_bytes.len() + original_bytes.as_ref().map(|b| b.len()).unwrap_or(0));
+        out.extend_from_slice(b"SSG1");
+        out.extend_from_slice(&(json.len() as u32).to_le_bytes());
+        out.extend_from_slice(&(width as u32).to_le_bytes());
+        out.extend_from_slice(&(height as u32).to_le_bytes());
+        out.extend_from_slice(&json);
+        out.extend_from_slice(&right_bytes);
+        if let Some(left) = original_bytes {
+            out.extend_from_slice(&left);
+        }
+        Ok(out)
+    }
+
+    pub fn playback(&mut self, mode: &str, use_codec: bool) -> Result<Vec<u8>> {
+        if use_codec && mode == "mix" {
+            self.ensure_codec()?;
+        }
+        let snapshot = self.last_mix.as_ref().ok_or_else(|| anyhow!("Микс ещё не готов"))?;
+        let samples: &[f32] = if use_codec && mode == "mix" {
+            &self.codec.as_ref().ok_or_else(|| anyhow!("Codec Preview не готов"))?.preview.decoded.samples
+        } else {
+            match mode {
+                "mix" => &snapshot.mix,
+                "solo" => &snapshot.solo,
+                "bypass" => &snapshot.bypass,
+                _ => bail!("Неизвестный режим воспроизведения"),
+            }
+        };
+        audio::wav_bytes_16(samples, snapshot.sample_rate)
+    }
+
+    pub fn export(
+        &mut self,
+        project: &Project,
+        options: &ExportOptions,
+        output_path: &str,
+        cancel: &(dyn Fn() -> bool + Sync),
+    ) -> Result<ExportResult> {
+        let carrier = self.carrier.as_ref().ok_or_else(|| anyhow!("Нет аудио для экспорта"))?;
+        let source_path = carrier.original_path.clone();
+        let source_rate = carrier.buffer.sample_rate;
+        if let Some(src) = &source_path {
+            if same_file_path(src, output_path) {
+                bail!("Нельзя перезаписать исходный аудиофайл. Выберите другое имя, например с суффиксом _encoded.");
+            }
+        }
+        let (trim_start, trim_end, _) = self.effective_trim(project);
+        let clip_duration = (trim_end - trim_start).max(0.05);
+        self.ensure_filtered(project)?;
+        let build = self.ensure_layers(project, clip_duration, source_rate, cancel)?;
+        if build.keys.iter().any(|(_, key, _)| key.is_none()) || !build.warnings.is_empty() {
+            let reason = if build.warnings.is_empty() {
+                "не удалось подготовить один из слоёв".to_string()
+            } else {
+                build.warnings.join("; ")
+            };
+            bail!("Экспорт остановлен, чтобы не потерять данные: {reason}");
+        }
+        self.ensure_mix(project, &build)?;
+        let snapshot = self.last_mix.as_ref().unwrap();
+        let samples = snapshot.mix.clone();
+        let sr = snapshot.sample_rate;
+        let path = std::path::PathBuf::from(output_path);
+        export::export_final(&path, &samples, sr, source_path.as_deref(), options)
+    }
+}
+
+fn same_file_path(a: &str, b: &str) -> bool {
+    let norm = |p: &std::path::Path| -> String {
+        let resolved = std::fs::canonicalize(p).unwrap_or_else(|_| {
+            let parent = p.parent().unwrap_or_else(|| std::path::Path::new("."));
+            let parent = std::fs::canonicalize(parent).unwrap_or_else(|_| parent.to_path_buf());
+            parent.join(p.file_name().unwrap_or_default())
+        });
+        let s = resolved.to_string_lossy().replace('\\', "/");
+        if cfg!(target_os = "windows") { s.to_lowercase() } else { s }
+    };
+    norm(std::path::Path::new(a)) == norm(std::path::Path::new(b))
+}
+
+/// Разделяемое состояние Tauri: DSP-движок под мьютексом и счётчик поколений для отмены.
+pub struct AppState {
+    pub engine: Arc<std::sync::Mutex<Engine>>,
+    pub render_generation: Arc<AtomicU64>,
+}
+
+impl AppState {
+    pub fn new() -> Self {
+        Self {
+            engine: Arc::new(std::sync::Mutex::new(Engine::new())),
+            render_generation: Arc::new(AtomicU64::new(0)),
+        }
+    }
+}
+
+pub fn ensure_success<T>(result: Result<T>, context: &str) -> Result<T, String> {
+    result.map_err(|e| {
+        let text = format!("{e:#}");
+        if text.contains("cancelled") {
+            "cancelled".into()
+        } else {
+            format!("{context}: {text}")
+        }
+    })
+}
+
+pub fn bump_generation(state: &AppState) -> u64 {
+    state.render_generation.fetch_add(1, Ordering::SeqCst) + 1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::export::inspect_tags;
+    use std::path::PathBuf;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn temp_dir(label: &str) -> PathBuf {
+        let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("spectrostego_{label}_{}_{}", std::process::id(), stamp));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn demo_engine() -> Engine {
+        let mut engine = Engine::new();
+        let info = engine
+            .generate_drone(&DroneParams {
+                base_hz: 62.0,
+                duration_sec: 6.0,
+                modulation: 0.5,
+                saturation: 0.25,
+                sample_rate: 44100,
+            })
+            .unwrap();
+        assert_eq!(info.sample_rate, 44100);
+        assert_eq!(info.channels, 2);
+        assert!(!info.suggest_upsample);
+        engine
+    }
+
+    fn demo_project() -> Project {
+        let mut layer = Layer::new_text(1);
+        layer.text = "HI".into();
+        layer.font_size = 118.0;
+        layer.start_sec = 0.35;
+        layer.duration_sec = 1.4;
+        layer.min_hz = 5200.0;
+        layer.max_hz = 11200.0;
+        Project {
+            filters: CarrierFilters {
+                low_pass_enabled: false,
+                low_pass_hz: 2300.0,
+                low_pass_slope: 24,
+                spectral_carve: false,
+                trim_start_sec: 0.0,
+                trim_end_sec: 0.0,
+                fade_in_sec: 0.03,
+                fade_out_sec: 0.04,
+            },
+            layers: vec![layer],
+            payload_gain_db: -20.0,
+            stereo_width: 0.0,
+            phase_seed: 0x51a7,
+        }
+    }
+
+    fn request(project: Project, use_codec: bool) -> RenderRequest {
+        RenderRequest {
+            project,
+            fft_size: 2048,
+            window: WindowKind::Hann,
+            view_start_sec: 0.0,
+            view_end_sec: 6.0,
+            preview_width: 760,
+            split: true,
+            use_codec,
+        }
+    }
+
+    fn decode_header(binary: &[u8]) -> RenderMeta {
+        assert_eq!(&binary[..4], b"SSG1");
+        let json_len = u32::from_le_bytes(binary[4..8].try_into().unwrap()) as usize;
+        serde_json::from_slice(&binary[16..16 + json_len]).unwrap()
+    }
+
+    #[test]
+    fn render_cache_reuses_layers_when_only_offset_and_gain_change() {
+        let mut engine = demo_engine();
+        let project = demo_project();
+        let first_binary = engine.render(&request(project.clone(), false), &|| false, 1).unwrap();
+        let first = decode_header(&first_binary);
+        assert!(first.synth_ms > 0.0, "первый синтез должен быть учтён");
+        assert!(first.has_original);
+        assert_eq!(first.width, 760);
+        assert_eq!(first.height, 1024);
+        assert!(first.peak_db < 0.0, "пик должен быть ниже 0 dBFS");
+        let payload_bytes = first.width as usize * first.height as usize;
+        let json_len = u32::from_le_bytes(first_binary[4..8].try_into().unwrap()) as usize;
+        assert_eq!(first_binary.len(), 16 + json_len + payload_bytes * 2);
+        let right_start = 16 + json_len;
+        let right = &first_binary[right_start..right_start + payload_bytes];
+        let left = &first_binary[right_start + payload_bytes..];
+        assert!(right.iter().filter(|b| **b > 80).count() > 500, "на спектрограмме должен быть виден слой");
+        assert!(left.iter().any(|b| *b > 80), "исходная подложка должна быть видна слева");
+
+        let mut moved = project.clone();
+        moved.layers[0].start_sec += 0.4;
+        moved.payload_gain_db = -24.0;
+        let second_binary = engine.render(&request(moved, false), &|| false, 2).unwrap();
+        let second = decode_header(&second_binary);
+        assert_eq!(second.synth_ms, 0.0, "смещение и громкость не должны запускать повторный ISTFT");
+        assert!(second.audio_revision > first.audio_revision);
+        assert!(second.peak_db < 0.0);
+    }
+
+    #[test]
+    fn export_strips_all_tags_and_can_write_custom_ones() {
+        let mut engine = demo_engine();
+        let project = demo_project();
+        let dir = temp_dir("export");
+        let clean_path = dir.join("clean.flac");
+        let clean = engine
+            .export(
+                &project,
+                &ExportOptions {
+                    format: "flac".into(),
+                    bit_depth: 16,
+                    sample_rate: 44100,
+                    strip_metadata: true,
+                    tags: vec![],
+                },
+                clean_path.to_str().unwrap(),
+                &|| false,
+            )
+            .unwrap();
+        assert!(clean.metadata_clean);
+        assert!(clean.tags_written.is_empty());
+        assert!(clean.peak_db < 0.0);
+        let header = std::fs::read(&clean_path).unwrap();
+        assert_eq!(&header[..4], b"fLaC");
+        assert!(inspect_tags(&clean_path).unwrap().is_empty(), "в очищенном FLAC не должно быть тегов");
+        let decoded = audio::decode_audio(clean_path.to_str().unwrap()).unwrap();
+        assert_eq!(decoded.sample_rate, 44100);
+        assert!((decoded.duration_sec() - 6.0).abs() < 0.08);
+        assert!(decoded.peak() < 0.95);
+
+        let tagged_path = dir.join("custom.flac");
+        let tagged = engine
+            .export(
+                &project,
+                &ExportOptions {
+                    format: "flac".into(),
+                    bit_depth: 24,
+                    sample_rate: 44100,
+                    strip_metadata: true,
+                    tags: vec![TagEntry { key: "COMMENT".into(), value: "false trail".into() }],
+                },
+                tagged_path.to_str().unwrap(),
+                &|| false,
+            )
+            .unwrap();
+        assert!(!tagged.metadata_clean);
+        assert_eq!(tagged.tags_written.len(), 1);
+        let tags = inspect_tags(&tagged_path).unwrap();
+        assert!(tags.iter().any(|t| t.contains("false trail")), "tags={tags:?}");
+        assert!(!tags.iter().any(|t| t.contains("Russo") || t.contains("encoder")));
+
+        let wav_path = dir.join("clean24.wav");
+        let wav = engine
+            .export(
+                &project,
+                &ExportOptions {
+                    format: "wav".into(),
+                    bit_depth: 24,
+                    sample_rate: 48000,
+                    strip_metadata: true,
+                    tags: vec![],
+                },
+                wav_path.to_str().unwrap(),
+                &|| false,
+            )
+            .unwrap();
+        assert!(wav.metadata_clean);
+        assert_eq!(wav.sample_rate, 48000);
+        assert_eq!(wav.bit_depth, 24);
+        let reader = hound::WavReader::open(&wav_path).unwrap();
+        let spec = reader.spec();
+        assert_eq!(spec.sample_rate, 48000);
+        assert_eq!(spec.bits_per_sample, 24);
+        assert_eq!(spec.channels, 2);
+        assert!(inspect_tags(&wav_path).unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn original_file_cannot_be_overwritten() {
+        let dir = temp_dir("overwrite");
+        let source_path = dir.join("source.wav");
+        let bytes = audio::wav_bytes_16(&vec![0.0_f32; 44100 * 2], 44100).unwrap();
+        std::fs::write(&source_path, bytes).unwrap();
+        let mut engine = Engine::new();
+        let info = engine.load_file(source_path.to_str().unwrap()).unwrap();
+        assert_eq!(info.name, "source.wav");
+        let project = Project {
+            filters: CarrierFilters {
+                low_pass_enabled: false,
+                trim_end_sec: 1.0,
+                ..CarrierFilters::default()
+            },
+            layers: vec![{
+                let mut l = Layer::new_text(1);
+                l.start_sec = 0.05;
+                l.duration_sec = 0.5;
+                l.max_hz = 10000.0;
+                l
+            }],
+            payload_gain_db: -24.0,
+            stereo_width: 0.0,
+            phase_seed: 7,
+        };
+        let err = engine
+            .export(
+                &project,
+                &ExportOptions {
+                    format: "wav".into(),
+                    bit_depth: 16,
+                    sample_rate: 44100,
+                    strip_metadata: true,
+                    tags: vec![],
+                },
+                source_path.to_str().unwrap(),
+                &|| false,
+            )
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("Нельзя перезаписать исходный"), "err={err}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn codec_preview_is_real_mp3_roundtrip() {
+        let mut engine = demo_engine();
+        let project = demo_project();
+        let binary = engine.render(&request(project, true), &|| false, 9).unwrap();
+        let meta = decode_header(&binary);
+        assert_eq!(meta.active_preview, "codec");
+        let codec = meta.codec.expect("codec meta");
+        assert!(codec.codec.contains("MP3"));
+        assert_eq!(codec.bitrate_kbps, 128);
+        assert!(codec.encoded_kb > 30);
+        assert!(meta.warnings.iter().all(|w| !w.contains("Codec Preview недоступен")));
+        let wav = engine.playback("mix", true).unwrap();
+        assert_eq!(&wav[..4], b"RIFF");
+        assert_eq!(&wav[8..12], b"WAVE");
+    }
+}

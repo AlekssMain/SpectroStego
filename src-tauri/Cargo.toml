@@ -1,0 +1,54 @@
+[package]
+name = "spectrostego"
+version = "0.1.0"
+description = "Локальная студия спектральной стеганографии"
+authors = ["SpectroStego"]
+edition = "2021"
+
+[lib]
+name = "spectrostego_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[bin]]
+name = "spectrostego"
+path = "src/main.rs"
+
+[[example]]
+name = "make_demo"
+path = "examples/make_demo.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rustfft = "6"
+rayon = "1"
+symphonia = { version = "0.5", features = ["all"] }
+hound = "3.5"
+flacenc = { version = "0.5.1", default-features = false, features = [] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "bmp", "tiff"] }
+qrcode = { version = "0.15", default-features = false, features = ["std"] }
+ab_glyph = "0.2"
+ttf-parser = "0.25"
+lofty = "0.26"
+rubato = "0.16.2"
+mp3lame-encoder = "0.3.0"
+arboard = { version = "3.6", default-features = false, features = ["image-data"] }
+anyhow = "1"
+sha2 = "0.10"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 2

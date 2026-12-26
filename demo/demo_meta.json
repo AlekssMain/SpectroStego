@@ -1,0 +1,41 @@
+{
+  "renderId": 1,
+  "audioRevision": 1,
+  "width": 1500,
+  "height": 1024,
+  "hasOriginal": true,
+  "sampleRate": 44100,
+  "durationSec": 12.0,
+  "nyquistHz": 22050.0,
+  "maxFreqHz": 21550.0,
+  "peakDb": -5.29227,
+  "truePeakDb": -5.484504,
+  "readability": {
+    "layerId": 1,
+    "level": "good",
+    "label": "Отличная читаемость",
+    "snrDb": 61.713024,
+    "payloadDbfs": -27.42759
+  },
+  "layerReadings": [
+    {
+      "layerId": 1,
+      "level": "good",
+      "label": "Отличная читаемость",
+      "snrDb": 61.713024,
+      "payloadDbfs": -27.42759
+    }
+  ],
+  "layerRasters": [
+    {
+      "layerId": 1,
+      "width": 635,
+      "height": 175
+    }
+  ],
+  "warnings": [],
+  "renderMs": 140.82031,
+  "synthMs": 35.2714,
+  "activePreview": "mix",
+  "codec": null
+}
