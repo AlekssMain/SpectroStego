@@ -10,6 +10,7 @@ use sha2::{Digest, Sha256};
 use std::path::Path;
 
 use crate::audio::{self, AudioBuffer};
+use crate::dsp;
 use crate::model::{CodecMeta, ExportOptions, ExportResult, TagEntry};
 
 pub struct CodecPreview {
@@ -283,8 +284,8 @@ pub fn export_final(
     })
 }
 
-/// Настоящий round-trip через libmp3lame (LGPL, встроен в бинарник): WAV PCM → MP3 128 kbps Joint Stereo → декодирование.
-pub fn mp3_128_roundtrip(audio: &AudioBuffer) -> Result<CodecPreview> {
+/// Настоящий round-trip через libmp3lame: PCM → MP3 Joint Stereo → декодирование.
+pub fn mp3_roundtrip(audio: &AudioBuffer, bitrate_kbps: u32) -> Result<CodecPreview> {
     let sr = audio.sample_rate;
     if sr != 44100 && sr != 48000 {
         bail!("Codec Preview поддерживает частоту 44.1 или 48 кГц");
@@ -296,8 +297,13 @@ pub fn mp3_128_roundtrip(audio: &AudioBuffer) -> Result<CodecPreview> {
     builder
         .set_sample_rate(sr)
         .map_err(|e| anyhow!("LAME sample rate: {e}"))?;
+    let bitrate = match bitrate_kbps {
+        64 => Bitrate::Kbps64,
+        128 => Bitrate::Kbps128,
+        other => bail!("MP3-пресет {other} kbps не поддерживается"),
+    };
     builder
-        .set_brate(Bitrate::Kbps128)
+        .set_brate(bitrate)
         .map_err(|e| anyhow!("LAME bitrate: {e}"))?;
     builder
         .set_quality(Quality::Best)
@@ -351,13 +357,42 @@ pub fn mp3_128_roundtrip(audio: &AudioBuffer) -> Result<CodecPreview> {
     Ok(CodecPreview {
         decoded,
         meta: CodecMeta {
-            codec: "MP3 (LAME 128 kbps, Joint Stereo)".into(),
-            bitrate_kbps: 128,
+            codec: format!("MP3 (LAME {bitrate_kbps} kbps, Joint Stereo)"),
+            bitrate_kbps,
             encoded_kb,
             source_kb,
             note: "Реальное кодирование и декодирование в памяти. Оценка читаемости ниже относится к исходному миксу.".into(),
         },
     })
+}
+
+pub fn mp3_128_roundtrip(audio: &AudioBuffer) -> Result<CodecPreview> {
+    mp3_roundtrip(audio, 128)
+}
+
+pub fn cutoff_preview(audio: &AudioBuffer, cutoff_hz: u32) -> CodecPreview {
+    let decoded = dsp::high_cut(audio, cutoff_hz as f32);
+    let source_kb = (audio.samples.len() as f32 * 4.0 / 1024.0).round() as u32;
+    CodecPreview {
+        decoded,
+        meta: CodecMeta {
+            codec: format!("Симуляция среза выше {cutoff_hz} Гц"),
+            bitrate_kbps: 0,
+            encoded_kb: 0,
+            source_kb,
+            note: "Аудио не кодируется. Имитируется жёсткий срез верхней полосы, характерный для мессенджеров и голосовых режимов.".into(),
+        },
+    }
+}
+
+pub fn codec_preview(audio: &AudioBuffer, preset: &str) -> Result<CodecPreview> {
+    match preset {
+        "mp3_128" => mp3_roundtrip(audio, 128),
+        "mp3_64" => mp3_roundtrip(audio, 64),
+        "cutoff_16k" => Ok(cutoff_preview(audio, 16000)),
+        "cutoff_14k" => Ok(cutoff_preview(audio, 14000)),
+        other => bail!("Неизвестный пресет Codec Preview: {other}"),
+    }
 }
 
 /// Запись готового JSON-пресета или сессии.

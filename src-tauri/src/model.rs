@@ -7,6 +7,8 @@ pub enum PayloadKind {
     Image,
     Qr,
     Morse,
+    Brush,
+    None,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -43,6 +45,14 @@ pub struct Layer {
     pub duration_sec: f32,
     #[serde(default)]
     pub log_compensate: bool,
+    #[serde(default)]
+    pub brush_mask: String,
+    #[serde(default)]
+    pub muted: bool,
+    #[serde(default)]
+    pub flip_h: bool,
+    #[serde(default)]
+    pub flip_v: bool,
 }
 
 fn default_font() -> String {
@@ -89,6 +99,10 @@ impl Layer {
             start_sec: 0.45,
             duration_sec: 4.0,
             log_compensate: false,
+            brush_mask: String::new(),
+            muted: false,
+            flip_h: false,
+            flip_v: false,
         }
     }
 }
@@ -149,6 +163,8 @@ pub struct Project {
     pub layers: Vec<Layer>,
     pub payload_gain_db: f32,
     pub stereo_width: f32,
+    #[serde(default)]
+    pub carrier_gain_db: f32,
     #[serde(default = "default_phase_seed")]
     pub phase_seed: u32,
 }
@@ -164,6 +180,7 @@ impl Default for Project {
             layers: vec![Layer::new_text(1)],
             payload_gain_db: -18.0,
             stereo_width: 0.0,
+            carrier_gain_db: 0.0,
             phase_seed: default_phase_seed(),
         }
     }
@@ -188,6 +205,12 @@ pub struct RenderRequest {
     pub split: bool,
     #[serde(default)]
     pub use_codec: bool,
+    #[serde(default = "default_codec_preset")]
+    pub codec_preset: String,
+}
+
+fn default_codec_preset() -> String {
+    "mp3_128".into()
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -286,6 +309,8 @@ pub struct ExportOptions {
     pub sample_rate: u32,
     pub strip_metadata: bool,
     pub tags: Vec<TagEntry>,
+    #[serde(default)]
+    pub bypass_payload: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

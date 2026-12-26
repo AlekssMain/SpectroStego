@@ -46,6 +46,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         layers: vec![layer],
         payload_gain_db: -17.0,
         stereo_width: 0.0,
+        carrier_gain_db: 0.0,
         phase_seed: 0x51A7,
     };
     let request = RenderRequest {
@@ -57,6 +58,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         preview_width: 1500,
         split: true,
         use_codec: false,
+        codec_preset: "mp3_128".into(),
     };
     let rendered = engine.render(&request, &|| false, 1)?;
     let meta = parse_meta(&rendered);
@@ -96,6 +98,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             sample_rate: 44100,
             strip_metadata: true,
             tags: vec![],
+            bypass_payload: false,
         },
         &base.with_extension("flac").to_string_lossy(),
         &|| false,
@@ -109,6 +112,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             sample_rate: 48000,
             strip_metadata: true,
             tags: vec![],
+            bypass_payload: false,
         },
         &base.with_extension("wav").to_string_lossy(),
         &|| false,

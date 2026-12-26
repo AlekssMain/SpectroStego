@@ -276,6 +276,86 @@ pub fn spectral_carve(input: &AudioBuffer, regions: &[CarveRegion]) -> AudioBuff
     }
 }
 
+/// Жёсткий срез верха спектра для симуляции потерь мессенджеров.
+/// Полоса выше cutoff гасится полностью, переход занимает около 200 Гц.
+pub fn high_cut(input: &AudioBuffer, cutoff_hz: f32) -> AudioBuffer {
+    if input.samples.is_empty() {
+        return input.clone();
+    }
+    let n = SYNTH_FFT_SIZE;
+    let hop = SYNTH_HOP;
+    let sr = input.sample_rate as f32;
+    let cutoff = cutoff_hz.clamp(1000.0, sr * 0.49);
+    let total = input.frames();
+    let window = periodic_hann(n);
+    let half = (n / 2) as isize;
+    let frame_count = ((total as isize + half + hop as isize) / hop as isize).max(1) as usize;
+    let mut out = vec![0.0_f32; total * 2];
+    let mut norm = vec![0.0_f32; total];
+    let mut planner = FftPlanner::<f32>::new();
+    let fft = planner.plan_fft_forward(n);
+    let ifft = planner.plan_fft_inverse(n);
+    let mut lbuf = vec![Complex32::new(0.0, 0.0); n];
+    let mut rbuf = vec![Complex32::new(0.0, 0.0); n];
+    let mut gains = vec![1.0_f32; n / 2 + 1];
+    for k in 0..=n / 2 {
+        let hz = k as f32 * sr / n as f32;
+        gains[k] = if hz <= cutoff - 120.0 {
+            1.0
+        } else if hz >= cutoff + 80.0 {
+            0.0
+        } else {
+            let t = ((cutoff + 80.0 - hz) / 200.0).clamp(0.0, 1.0);
+            t * t * (3.0 - 2.0 * t)
+        };
+    }
+    for f in 0..frame_count {
+        let start = f as isize * hop as isize - half;
+        lbuf.fill(Complex32::new(0.0, 0.0));
+        rbuf.fill(Complex32::new(0.0, 0.0));
+        for i in 0..n {
+            let idx = start + i as isize;
+            if idx >= 0 && (idx as usize) < total {
+                let u = idx as usize;
+                let w = window[i];
+                lbuf[i].re = input.samples[u * 2] * w;
+                rbuf[i].re = input.samples[u * 2 + 1] * w;
+            }
+        }
+        fft.process(&mut lbuf);
+        fft.process(&mut rbuf);
+        for k in 0..=n / 2 {
+            let g = gains[k];
+            lbuf[k] *= g;
+            rbuf[k] *= g;
+            if k > 0 && k < n / 2 {
+                let mirror = n - k;
+                lbuf[mirror] *= g;
+                rbuf[mirror] *= g;
+            }
+        }
+        ifft.process(&mut lbuf);
+        ifft.process(&mut rbuf);
+        let inv_n = 1.0 / n as f32;
+        for i in 0..n {
+            let idx = start + i as isize;
+            if idx >= 0 && (idx as usize) < total {
+                let u = idx as usize;
+                let w = window[i];
+                out[u * 2] += lbuf[i].re * inv_n * w;
+                out[u * 2 + 1] += rbuf[i].re * inv_n * w;
+                norm[u] += w * w;
+            }
+        }
+    }
+    for i in 0..total {
+        let d = norm[i].max(1e-6);
+        out[i * 2] /= d;
+        out[i * 2 + 1] /= d;
+    }
+    AudioBuffer { sample_rate: input.sample_rate, samples: out, original_channels: input.original_channels }
+}
+
 fn xorshift(state: &mut u32) -> u32 {
     let mut x = *state;
     x ^= x << 13;
@@ -324,6 +404,9 @@ pub fn synthesize_layer(
     let max_hz = spec.max_hz.clamp(min_hz + 50.0, nyq - 500.0);
     let duration = spec.duration_sec.clamp(0.12, 300.0);
     let total = ((duration * sr).round() as usize).max(SYNTH_FFT_SIZE);
+    if raster.data.iter().all(|v| *v <= 0.001) {
+        return Ok(vec![0.0_f32; total * 2]);
+    }
     let n = SYNTH_FFT_SIZE;
     let hop = SYNTH_HOP;
     let half = (n / 2) as isize;
@@ -518,9 +601,12 @@ pub fn readability_reading(
     min_hz: f32,
     max_hz: f32,
     gain_linear: f32,
+    carrier_gain_linear: f32,
 ) -> crate::model::LayerReading {
     let p_payload = band_power(payload_raw, sr, 0.0, layer_duration, min_hz, max_hz) * gain_linear * gain_linear;
-    let p_carrier = band_power(carrier_processed, sr, layer_start, layer_duration, min_hz, max_hz);
+    let p_carrier = band_power(carrier_processed, sr, layer_start, layer_duration, min_hz, max_hz)
+        * carrier_gain_linear
+        * carrier_gain_linear;
     let snr_db = 10.0 * ((p_payload + 1e-24) / (p_carrier + 1e-24)).log10();
     let payload_dbfs = rms_dbfs(&payload_raw.iter().map(|v| v * gain_linear).collect::<Vec<_>>());
     let (level, label) = if snr_db < 6.0 {

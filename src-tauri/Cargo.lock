@@ -3175,6 +3175,7 @@ dependencies = [
  "ab_glyph",
  "anyhow",
  "arboard",
+ "base64 0.23.1",
  "flacenc",
  "hound",
  "image",

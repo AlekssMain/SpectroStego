@@ -1,5 +1,6 @@
 use ab_glyph::{Font, FontArc, Glyph, PxScale, ScaleFont};
 use anyhow::{anyhow, bail, Context, Result};
+use base64::Engine as _;
 use image::imageops::{resize, FilterType};
 use qrcode::{EcLevel, QrCode};
 use std::path::{Path, PathBuf};
@@ -13,6 +14,8 @@ const MAX_TEXT_W: usize = 1280;
 const MAX_TEXT_H: usize = 360;
 const MAX_IMAGE_W: usize = 840;
 const MAX_IMAGE_H: usize = 360;
+pub const BRUSH_WIDTH: usize = 640;
+pub const BRUSH_HEIGHT: usize = 180;
 
 struct BuiltinFont {
     id: &'static str,
@@ -532,13 +535,51 @@ fn rasterize_morse(text: &str) -> Result<Raster> {
     Ok(Raster { width, height, data })
 }
 
-pub fn build_raster(layer: &Layer) -> Result<Raster> {
-    match layer.kind {
-        PayloadKind::Text => rasterize_text(layer),
-        PayloadKind::Image => rasterize_image(layer),
-        PayloadKind::Qr => rasterize_qr(&layer.text),
-        PayloadKind::Morse => rasterize_morse(&layer.text),
+fn rasterize_brush(encoded: &str) -> Result<Raster> {
+    let mut data = vec![0.0_f32; BRUSH_WIDTH * BRUSH_HEIGHT];
+    if !encoded.trim().is_empty() {
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(encoded.trim())
+            .map_err(|_| anyhow!("Маска кисти повреждена: ошибка декодирования"))?;
+        if bytes.len() != data.len() {
+            bail!("Маска кисти повреждена: ожидалось {} байт", data.len());
+        }
+        for (dst, src) in data.iter_mut().zip(bytes) {
+            *dst = src as f32 / 255.0;
+        }
     }
+    Ok(Raster { width: BRUSH_WIDTH, height: BRUSH_HEIGHT, data })
+}
+
+fn apply_flips(raster: &mut Raster, flip_h: bool, flip_v: bool) {
+    if flip_h {
+        for y in 0..raster.height {
+            let row = &mut raster.data[y * raster.width..(y + 1) * raster.width];
+            row.reverse();
+        }
+    }
+    if flip_v {
+        for y in 0..raster.height / 2 {
+            let a = y * raster.width;
+            let b = (raster.height - 1 - y) * raster.width;
+            for x in 0..raster.width {
+                raster.data.swap(a + x, b + x);
+            }
+        }
+    }
+}
+
+pub fn build_raster(layer: &Layer) -> Result<Raster> {
+    let mut raster = match layer.kind {
+        PayloadKind::Text => rasterize_text(layer)?,
+        PayloadKind::Image => rasterize_image(layer)?,
+        PayloadKind::Qr => rasterize_qr(&layer.text)?,
+        PayloadKind::Morse => rasterize_morse(&layer.text)?,
+        PayloadKind::Brush => rasterize_brush(&layer.brush_mask)?,
+        PayloadKind::None => bail!("Режим слоя не выбран"),
+    };
+    apply_flips(&mut raster, layer.flip_h, layer.flip_v);
+    Ok(raster)
 }
 
 /// Оценка минимальной толщины штриха в Гц для предупреждения о разрешении FFT.
@@ -606,5 +647,36 @@ mod tests {
         let inverted = rasterize_image(&layer).unwrap();
         assert!(normal.data[5] < normal.data[normal.width - 5]);
         assert!(inverted.data[5] > inverted.data[inverted.width - 5]);
+    }
+
+    #[test]
+    fn brush_mask_decodes_and_flips() {
+        let mut bytes = vec![0_u8; BRUSH_WIDTH * BRUSH_HEIGHT];
+        bytes[0] = 255;
+        bytes[BRUSH_WIDTH - 1] = 128;
+        let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
+        let mut layer = Layer::new_text(1);
+        layer.kind = PayloadKind::Brush;
+        layer.brush_mask = encoded;
+        let raster = build_raster(&layer).unwrap();
+        assert_eq!((raster.width, raster.height), (BRUSH_WIDTH, BRUSH_HEIGHT));
+        assert!((raster.data[0] - 1.0).abs() < 0.001);
+        assert!((raster.data[BRUSH_WIDTH - 1] - 128.0 / 255.0).abs() < 0.001);
+        layer.flip_h = true;
+        let flipped = build_raster(&layer).unwrap();
+        assert!((flipped.data[0] - 128.0 / 255.0).abs() < 0.001);
+        assert!((flipped.data[BRUSH_WIDTH - 1] - 1.0).abs() < 0.001);
+        layer.flip_h = false;
+        layer.flip_v = true;
+        let vertical = build_raster(&layer).unwrap();
+        let last_row = (BRUSH_HEIGHT - 1) * BRUSH_WIDTH;
+        assert!((vertical.data[last_row] - 1.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn none_mode_is_not_rasterized() {
+        let mut layer = Layer::new_text(1);
+        layer.kind = PayloadKind::None;
+        assert!(build_raster(&layer).is_err());
     }
 }

@@ -23,6 +23,7 @@ pub fn run() {
             commands::save_text_file,
             commands::read_text_file,
             commands::cancel_render,
+            commands::open_help_window,
         ])
         .run(tauri::generate_context!())
         .expect("Не удалось запустить SpectroStego");

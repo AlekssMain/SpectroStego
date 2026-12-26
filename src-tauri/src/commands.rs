@@ -1,7 +1,7 @@
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use tauri::ipc::Response;
-use tauri::State;
+use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindowBuilder};
 
 use crate::engine::{bump_generation, ensure_success, AppState};
 use crate::model::*;
@@ -73,11 +73,17 @@ pub async fn render_preview(request: RenderRequest, state: State<'_, AppState>) 
 }
 
 #[tauri::command]
-pub async fn get_playback(mode: String, use_codec: bool, state: State<'_, AppState>) -> CmdResult<Response> {
+pub async fn get_playback(
+    mode: String,
+    use_codec: bool,
+    codec_preset: Option<String>,
+    state: State<'_, AppState>,
+) -> CmdResult<Response> {
     let engine = Arc::clone(&state.engine);
+    let preset = codec_preset.unwrap_or_else(|| "mp3_128".into());
     let bytes = tauri::async_runtime::spawn_blocking(move || {
         let mut guard = engine.lock().map_err(|_| "DSP-ядро недоступно".to_string())?;
-        guard.playback(&mode, use_codec).map_err(|e| format!("{e:#}"))
+        guard.playback(&mode, use_codec, &preset).map_err(|e| format!("{e:#}"))
     })
     .await
     .map_err(|e| format!("Фоновая задача плеера: {e}"))??;
@@ -163,4 +169,22 @@ pub fn read_text_file(path: String) -> CmdResult<String> {
 #[tauri::command]
 pub fn cancel_render(state: State<'_, AppState>) {
     bump_generation(&state);
+}
+
+#[tauri::command]
+pub async fn open_help_window(app: AppHandle) -> CmdResult<()> {
+    if let Some(window) = app.get_webview_window("help") {
+        let _ = window.show();
+        let _ = window.set_focus();
+        return Ok(());
+    }
+    WebviewWindowBuilder::new(&app, "help", WebviewUrl::App("index.html?view=help".into()))
+        .title("SpectroStego: Справка")
+        .inner_size(680.0, 560.0)
+        .min_inner_size(560.0, 420.0)
+        .resizable(true)
+        .center()
+        .build()
+        .map_err(|e| format!("Не удалось открыть окно справки: {e}"))?;
+    Ok(())
 }

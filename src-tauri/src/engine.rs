@@ -1,4 +1,5 @@
 use anyhow::{anyhow, bail, Result};
+use sha2::{Digest, Sha256};
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -53,6 +54,7 @@ struct LayerBuild {
     keys: Vec<(usize, Option<String>, Option<(u32, u32)>)>,
     warnings: Vec<String>,
     synth_ms: f32,
+    failed: bool,
 }
 
 pub struct Engine {
@@ -239,6 +241,9 @@ impl Engine {
             max_hz: f32,
             duration_sec: f32,
             log_compensate: bool,
+            flip_h: bool,
+            flip_v: bool,
+            brush_hash: String,
             sr: u32,
             stereo_width: f32,
             phase_seed: u32,
@@ -261,6 +266,13 @@ impl Engine {
             max_hz: layer.max_hz,
             duration_sec: layer.duration_sec,
             log_compensate: layer.log_compensate,
+            flip_h: layer.flip_h,
+            flip_v: layer.flip_v,
+            brush_hash: if matches!(layer.kind, PayloadKind::Brush) {
+                format!("{:x}", Sha256::digest(layer.brush_mask.as_bytes()))
+            } else {
+                String::new()
+            },
             sr,
             stereo_width: project.stereo_width,
             phase_seed: project.phase_seed,
@@ -284,13 +296,19 @@ impl Engine {
             if cancel() {
                 bail!("cancelled");
             }
+            if layer.muted || matches!(layer.kind, PayloadKind::None) {
+                build.keys.push((idx, None, None));
+                continue;
+            }
             if let Err(e) = dsp::validate_frequency_range(layer.min_hz, layer.max_hz, sr) {
                 build.warnings.push(format!("Слой {}: {e}", idx + 1));
+                build.failed = true;
                 build.keys.push((idx, None, None));
                 continue;
             }
             if layer.start_sec < 0.0 || layer.duration_sec < 0.12 {
                 build.warnings.push(format!("Слой {}: некорректная позиция или длительность", idx + 1));
+                build.failed = true;
                 build.keys.push((idx, None, None));
                 continue;
             }
@@ -311,6 +329,7 @@ impl Engine {
                 Ok(r) => r,
                 Err(e) => {
                     build.warnings.push(format!("Слой {}: {e}", idx + 1));
+                    build.failed = true;
                     build.keys.push((idx, None, None));
                     continue;
                 }
@@ -331,6 +350,7 @@ impl Engine {
                 Err(e) if e.to_string().contains("cancelled") => bail!("cancelled"),
                 Err(e) => {
                     build.warnings.push(format!("Слой {}: {e}", idx + 1));
+                    build.failed = true;
                     build.keys.push((idx, None, None));
                     continue;
                 }
@@ -364,11 +384,12 @@ impl Engine {
                 }
             }
         }
-        let mut mix = filtered.processed.samples.clone();
+        let carrier_gain = 10.0_f32.powf(project.carrier_gain_db.clamp(-24.0, 12.0) / 20.0);
+        let mut mix: Vec<f32> = filtered.processed.samples.iter().map(|v| *v * carrier_gain).collect();
         for (m, p) in mix.iter_mut().zip(solo.iter()) {
             *m += *p;
         }
-        let mut bypass = filtered.processed.samples.clone();
+        let mut bypass: Vec<f32> = filtered.processed.samples.iter().map(|v| *v * carrier_gain).collect();
         audio::apply_fades(&mut mix, sr, project.filters.fade_in_sec, project.filters.fade_out_sec);
         audio::apply_fades(&mut solo, sr, project.filters.fade_in_sec, project.filters.fade_out_sec);
         audio::apply_fades(&mut bypass, sr, project.filters.fade_in_sec, project.filters.fade_out_sec);
@@ -392,9 +413,10 @@ impl Engine {
         Ok(())
     }
 
-    fn ensure_codec(&mut self) -> Result<()> {
+    fn ensure_codec(&mut self, preset: &str) -> Result<()> {
         let mix = self.last_mix.as_ref().ok_or_else(|| anyhow!("Микс ещё не готов"))?;
-        if self.codec.as_ref().is_some_and(|c| c.key == mix.key) {
+        let key = format!("{}:{preset}", mix.key);
+        if self.codec.as_ref().is_some_and(|c| c.key == key) {
             return Ok(());
         }
         let buffer = AudioBuffer {
@@ -402,8 +424,8 @@ impl Engine {
             samples: mix.mix.clone(),
             original_channels: 2,
         };
-        let preview = export::mp3_128_roundtrip(&buffer).map_err(|e| anyhow!("{e:#}"))?;
-        self.codec = Some(CodecCache { key: mix.key.clone(), preview });
+        let preview = export::codec_preview(&buffer, preset).map_err(|e| anyhow!("{e:#}"))?;
+        self.codec = Some(CodecCache { key, preview });
         Ok(())
     }
 
@@ -413,6 +435,7 @@ impl Engine {
         build: &LayerBuild,
         sr: u32,
         gain_linear: f32,
+        carrier_gain_linear: f32,
     ) -> Vec<LayerReading> {
         let Some(filtered) = self.filtered.as_ref() else {
             return vec![];
@@ -425,6 +448,9 @@ impl Engine {
             let Some(entry) = self.layer_cache.get(key) else {
                 continue;
             };
+            if entry.samples.iter().all(|v| v.abs() < 1e-7) {
+                continue;
+            }
             readings.push(dsp::readability_reading(
                 layer.id,
                 &entry.samples,
@@ -435,6 +461,7 @@ impl Engine {
                 layer.min_hz,
                 layer.max_hz,
                 gain_linear,
+                carrier_gain_linear,
             ));
         }
         readings
@@ -468,7 +495,8 @@ impl Engine {
         self.ensure_mix(&req.project, &build)?;
         let mut warnings = build.warnings.clone();
         let gain_linear = 10.0_f32.powf(req.project.payload_gain_db.clamp(-48.0, 0.0) / 20.0);
-        let readings = self.readability(&req.project, &build, sr, gain_linear);
+        let carrier_gain_linear = 10.0_f32.powf(req.project.carrier_gain_db.clamp(-24.0, 12.0) / 20.0);
+        let readings = self.readability(&req.project, &build, sr, gain_linear, carrier_gain_linear);
         let overall = if readings.iter().any(|r| r.level == "dim") {
             readings.iter().find(|r| r.level == "dim").cloned()
         } else if readings.iter().any(|r| r.level == "bright") {
@@ -504,7 +532,7 @@ impl Engine {
         let mut active_preview = "mix".to_string();
         let mut codec_meta: Option<CodecMeta> = None;
         if req.use_codec {
-            match self.ensure_codec() {
+            match self.ensure_codec(&req.codec_preset) {
                 Ok(()) => {
                     active_preview = "codec".into();
                     codec_meta = self.codec.as_ref().map(|c| c.preview.meta.clone());
@@ -613,9 +641,9 @@ impl Engine {
         Ok(out)
     }
 
-    pub fn playback(&mut self, mode: &str, use_codec: bool) -> Result<Vec<u8>> {
+    pub fn playback(&mut self, mode: &str, use_codec: bool, codec_preset: &str) -> Result<Vec<u8>> {
         if use_codec && mode == "mix" {
-            self.ensure_codec()?;
+            self.ensure_codec(codec_preset)?;
         }
         let snapshot = self.last_mix.as_ref().ok_or_else(|| anyhow!("Микс ещё не готов"))?;
         let samples: &[f32] = if use_codec && mode == "mix" {
@@ -649,8 +677,21 @@ impl Engine {
         let (trim_start, trim_end, _) = self.effective_trim(project);
         let clip_duration = (trim_end - trim_start).max(0.05);
         self.ensure_filtered(project)?;
+        if options.bypass_payload {
+            let mut clean_project = project.clone();
+            for layer in &mut clean_project.layers {
+                layer.muted = true;
+            }
+            let empty_build = LayerBuild::default();
+            self.ensure_mix(&clean_project, &empty_build)?;
+            let snapshot = self.last_mix.as_ref().unwrap();
+            let samples = snapshot.mix.clone();
+            let sr = snapshot.sample_rate;
+            let path = std::path::PathBuf::from(output_path);
+            return export::export_final(&path, &samples, sr, source_path.as_deref(), options);
+        }
         let build = self.ensure_layers(project, clip_duration, source_rate, cancel)?;
-        if build.keys.iter().any(|(_, key, _)| key.is_none()) || !build.warnings.is_empty() {
+        if build.failed || !build.warnings.is_empty() {
             let reason = if build.warnings.is_empty() {
                 "не удалось подготовить один из слоёв".to_string()
             } else {
@@ -763,6 +804,7 @@ mod tests {
             layers: vec![layer],
             payload_gain_db: -20.0,
             stereo_width: 0.0,
+            carrier_gain_db: 0.0,
             phase_seed: 0x51a7,
         }
     }
@@ -777,6 +819,7 @@ mod tests {
             preview_width: 760,
             split: true,
             use_codec,
+            codec_preset: "mp3_128".into(),
         }
     }
 
@@ -831,6 +874,7 @@ mod tests {
                     sample_rate: 44100,
                     strip_metadata: true,
                     tags: vec![],
+                    bypass_payload: false,
                 },
                 clean_path.to_str().unwrap(),
                 &|| false,
@@ -857,6 +901,7 @@ mod tests {
                     sample_rate: 44100,
                     strip_metadata: true,
                     tags: vec![TagEntry { key: "COMMENT".into(), value: "false trail".into() }],
+                    bypass_payload: false,
                 },
                 tagged_path.to_str().unwrap(),
                 &|| false,
@@ -878,6 +923,7 @@ mod tests {
                     sample_rate: 48000,
                     strip_metadata: true,
                     tags: vec![],
+                    bypass_payload: false,
                 },
                 wav_path.to_str().unwrap(),
                 &|| false,
@@ -919,6 +965,7 @@ mod tests {
             }],
             payload_gain_db: -24.0,
             stereo_width: 0.0,
+            carrier_gain_db: 0.0,
             phase_seed: 7,
         };
         let err = engine
@@ -930,6 +977,7 @@ mod tests {
                     sample_rate: 44100,
                     strip_metadata: true,
                     tags: vec![],
+                    bypass_payload: false,
                 },
                 source_path.to_str().unwrap(),
                 &|| false,
@@ -952,7 +1000,7 @@ mod tests {
         assert_eq!(codec.bitrate_kbps, 128);
         assert!(codec.encoded_kb > 30);
         assert!(meta.warnings.iter().all(|w| !w.contains("Codec Preview недоступен")));
-        let wav = engine.playback("mix", true).unwrap();
+        let wav = engine.playback("mix", true, "mp3_128").unwrap();
         assert_eq!(&wav[..4], b"RIFF");
         assert_eq!(&wav[8..12], b"WAVE");
     }
